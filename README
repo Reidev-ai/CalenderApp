@@ -7,18 +7,18 @@
 
 ## Windowsで使う
 
-[Windows x64のZIP版をダウンロード](https://github.com/Reidev-ai/CalenderApp/releases/download/v0.1.5/Calender-0.1.5-windows-x64.zip)し、新しいフォルダへ「すべて展開」して `Calender.exe` を起動できます。
+[Windows x64のZIP版をダウンロード](https://github.com/Reidev-ai/CalenderApp/releases/download/v0.1.7/Calender-0.1.7-windows-x64.zip)し、新しいフォルダへ「すべて展開」して `Calender.exe` を起動できます。
 ZIP内から直接起動したり、EXEだけを取り出したりせず、すべてのファイルを展開してください。
-[セットアップ版](https://github.com/Reidev-ai/CalenderApp/releases/download/v0.1.5/Calender-0.1.5-setup.exe)も用意しています。
-一部のPCで「Calenderが終了できません」と表示されるセットアップの問題は調査中です。その場合はZIP版を使用してください。
+[セットアップ版](https://github.com/Reidev-ai/CalenderApp/releases/download/v0.1.7/Calender-0.1.7-setup.exe)も用意しています。
+0.1.5のセットアップ版からは、編集内容を保存して「更新」→「アプリを再起動して更新」を押してください。ZIP版の場合はアプリを閉じ、新しいフォルダーに展開してください。
 
-現在の版は `0.1.5` です。ダウンロード後の自動再起動を廃止し、利用者が「アプリを再起動して更新」を押した時だけ実行するようにしました。
+現在の版は `0.1.7` です。ダウンロード後の自動再起動を廃止し、利用者が「アプリを再起動して更新」を押した時だけ実行するようにしました。
 月別Excel出力、画像／Excelの実プレビュー、複数の状態保存と差分表示も含みます。
-ローカルのセットアップビルド先は `release/Calender-0.1.5-setup.exe` です。
-起動後は右上のメンバー管理から人を登録し、予定のメンバー欄で選択します。
+ローカルのセットアップビルド先は `release/Calender-0.1.7-setup.exe` です。
+起動後は右上の「アカウント」→「メンバー管理」から人を登録し、予定のメンバー欄で選択します。
 Node.js、sqlite3コマンド、APIサーバー、さくらサーバー、SSHトンネルは不要です。
 公開版 `0.1.2` はWindows実機で基本動作を確認済みですが、下記の既知の問題があります。
-`0.1.5` の更新操作はMac上のElectronで検証済みです。Windows実機での追加機能と実際の更新インストールの確認は未実施です。
+Windows 11のHyper-V環境で、テスト配信を使った0.1.5から0.1.7への更新とデータの引き継ぎを確認しました。
 コード署名証明書はまだ設定していません。
 
 この版は1台のPCで全員分を管理する方式です。各メンバーの端末との同期や、
@@ -48,7 +48,7 @@ Web版用の `backup:data` / `backup:schedule` はデスクトップ版の保存
 
 ### 更新前のデータ保護（次回配布版）
 
-このソースでの追加機能です。公開済みの `0.1.5` のインストーラーやZIPにはまだ含まれません。
+0.1.7で追加しました。
 
 更新前のバックアップは保存先と別の `%APPDATA%\Calender-backups\日時-識別子\` に作成します。
 Macの開発環境では `~/Library/Application Support/Calender-backups/` です。
@@ -78,7 +78,7 @@ PowerShellがない場合のスキップは実行検証には数えません。W
 データは暗号化していません。同じOSユーザーでPCを操作できる人はデータを閲覧できます。
 Windowsのユーザーアカウント、画面ロック、端末の暗号化で保護してください。
 
-## 開発版の操作
+## 0.1.7の操作
 
 デジタル庁デザインシステムのデザイントークンと Noto Sans JP を使用しています。
 「設定」で表示倍率を変更でき、「新機能と使い方を見る」で案内を開き直せます。
@@ -141,7 +141,7 @@ npm run test:comparison-ui
 1. `npm version patch --no-git-tag-version` などで `package.json` とロックファイルのバージョンを更新します。
 2. `npm run test:desktop`、`npm run test:updates`、`npm run test:desktop-ui`、`npm run test:updates-ui` を実行します。
 3. `npm run desktop:dist:win` でWindows x64版を生成し、Windows実機で動作を検証します。このコマンドは公開せずビルドだけ行います。
-4. ビルド元のソースをコミット・プッシュし、同じコミットにタグ（例: `v0.1.5`）を付けます。Releaseに対応する `Calender-0.1.5-setup.exe`、その `.blockmap`、`latest.yml` を添付します。ZIP版も同じ `win-unpacked` を `electron-builder --win zip --x64 --prepackaged release/win-unpacked --publish never` で圧縮し、すべて揃ってから公開します。
+4. ビルド元のソースをコミット・プッシュし、同じコミットにタグ（例: `v0.1.7`）を付けます。Releaseに対応する `Calender-0.1.7-setup.exe`、その `.blockmap`、`latest.yml` を添付します。ZIP版も同じ `win-unpacked` を `electron-builder --win zip --x64 --prepackaged release/win-unpacked --publish never` で圧縮し、すべて揃ってから公開します。
 
 安定版だけを検出し、Draft/Prereleaseは配信対象にしません。古い版への自動ダウングレードも行いません。
 取得ファイルのSHA-512整合性は `electron-updater` が検証します。
