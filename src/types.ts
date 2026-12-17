@@ -46,7 +46,10 @@ export type CalendarViewMode = "month" | "week" | "day";
 
 export type UserRole = "Admin" | "User" | "Guest";
 
+export type DeliveryContact = { email: string; lineName: string; officialId: string };
+
 export type AuthUser = {
+  contact?: DeliveryContact;
   id: string;
   email: string;
   name: string;

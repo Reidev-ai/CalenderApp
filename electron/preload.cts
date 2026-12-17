@@ -1,8 +1,12 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webFrame } from "electron";
 import type { DesktopRequest } from "../src/desktop.js";
 import type { UpdateStatus } from "../src/updateTypes.js";
 
 contextBridge.exposeInMainWorld("calendarDesktop", Object.freeze({
+  setScale: (percent: number) => {
+    if (Number.isInteger(percent) && percent >= 70 && percent <= 150) webFrame.setZoomFactor(percent / 100);
+  },
+  prepareShare: (file: import("./share.js").ShareFile) => ipcRenderer.invoke("calendar:prepare-share", file),
   request: (request: DesktopRequest) => ipcRenderer.invoke("calendar:request", request),
   updates: Object.freeze({
     getStatus: () => ipcRenderer.invoke("updates:status"),

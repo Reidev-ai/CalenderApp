@@ -68,12 +68,17 @@ export class UpdateManager {
     this.set({ phase: "installing", message: undefined });
     try {
       await this.prepareInstall();
+    } catch {
+      this.fail("データをバックアップできなかったため、更新を中止しました。保存済みの予定はそのままです。空き容量と、保存先に書き込めるかを確認してください。");
+      return this.getStatus();
+    }
+    try {
       this.updater.quitAndInstall(true, true);
     } catch { this.fail(); }
     return this.getStatus();
   }
 
-  private fail() { this.set({ phase: "error", message: "更新できませんでした。接続を確認して再試行してください。" }); }
+  private fail(message = "更新できませんでした。インターネットの接続を確認して、もう一度お試しください。") { this.set({ phase: "error", message }); }
   private set(patch: Partial<UpdateStatus>) {
     this.status = { ...this.status, ...patch };
     this.notify(this.getStatus());

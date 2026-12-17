@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { appendFile, copyFile, mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { backupCalendarData } from "./dataBackup.js";
 import initSqlJs, { type Database as SqlDatabase } from "sql.js";
 import type { AuthUser, MemoImage, Schedule } from "../src/types.js";
 import type { DesktopRequest } from "../src/desktop.js";
@@ -54,7 +55,7 @@ export class LocalCalendar {
     if (!Array.isArray(state.baselines) || !state.baselines.every(validBaseline) ||
       new Set(state.baselines.map((item) => item.id)).size !== state.baselines.length || (state.baseline && !validBaseline(state.baseline))) {
       db.close();
-      throw new Error("保存状態の形式が正しくありません。データを上書きせず起動を中止しました。");
+      throw new Error("比較用の記録を読み込めません。データを上書きせず起動を中止しました。");
     }
     // Preserve the old single snapshot, including files written by an older app.
     if (state.baseline && !state.baselines.some((item) => item.id === state.baseline!.id)) {
@@ -89,10 +90,10 @@ export class LocalCalendar {
 
   async close() { await this.queue; this.db.close(); }
 
-  async backupBeforeUpdate() {
-    const backup = this.queue.then(() => copyFile(join(this.directory, "calendar.sqlite"), join(this.directory, "calendar.before-update.sqlite")));
+  async backupBeforeUpdate(backupRoot = join(dirname(this.directory), "Calender-backups")) {
+    const backup = this.queue.then(() => backupCalendarData(this.directory, backupRoot));
     this.queue = backup.catch(() => undefined);
-    await backup;
+    return backup;
   }
 
   private async dispatch(request: DesktopRequest): Promise<unknown> {
@@ -139,15 +140,15 @@ export class LocalCalendar {
       next.activeBaselineId = baseline.id;
       result = { baseline, ...baselineHistory(next) };
     } else if (path === "/api/baseline" && method === "PATCH") {
-      if (typeof body.id !== "string" || !next.baselines.some((item) => item.id === body.id)) throw new Error("保存状態が見つかりません");
+      if (typeof body.id !== "string" || !next.baselines.some((item) => item.id === body.id)) throw new Error("比較する記録が見つかりません");
       next.activeBaselineId = body.id;
       result = baselineHistory(next);
     } else if (baselineMatch && ["PATCH", "DELETE"].includes(method)) {
       const baseline = next.baselines.find((item) => item.id === baselineMatch[1]);
-      if (!baseline) throw new Error("保存状態が見つかりません");
+      if (!baseline) throw new Error("比較する記録が見つかりません");
       if (method === "PATCH") baseline.name = baselineName(body.name);
       else {
-        if (body.confirmId !== baseline.id) throw new Error("削除する保存状態を確認してください");
+        if (body.confirmId !== baseline.id) throw new Error("削除する記録を確認してください");
         next.baselines = next.baselines.filter((item) => item.id !== baseline.id);
         if (next.activeBaselineId === baseline.id) next.activeBaselineId = next.baselines[0]?.id ?? null;
       }
@@ -159,7 +160,21 @@ export class LocalCalendar {
     } else if (memberMatch && ["PATCH", "DELETE"].includes(method)) {
       const user = next.members.find((item) => item.id === memberMatch[1]);
       if (!user) throw new Error("メンバーが見つかりません");
-      if (method === "PATCH") {
+      if (method === "PATCH" && "contact" in body) {
+        const contact = body.contact;
+        if (!contact || typeof contact !== "object" || !("email" in contact) || !("lineName" in contact) || !("officialId" in contact)
+          || typeof contact.email !== "string" || typeof contact.lineName !== "string" || typeof contact.officialId !== "string") {
+          throw new Error("送信先を確認してください");
+        }
+        const email = contact.email.trim();
+        const lineName = contact.lineName.trim();
+        const officialId = contact.officialId.trim();
+        if (email && (email.length > 254 || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email))) throw new Error("メールアドレスを1件入力してください");
+        if (lineName.length > 100 || /[\r\n]/.test(lineName)) throw new Error("LINEの表示名は100文字以内で入力してください");
+        if (officialId && !/^@[a-zA-Z0-9._-]{1,32}$/.test(officialId)) throw new Error("LINE公式アカウントのIDは @ から入力してください");
+        if (email || lineName || officialId) user.contact = { email, lineName, officialId };
+        else delete user.contact;
+      } else if (method === "PATCH") {
         const oldName = user.name;
         user.name = this.memberName(body.name, next, user.id);
         for (const schedule of [...next.data.schedules, ...next.data.trashSchedules]) {

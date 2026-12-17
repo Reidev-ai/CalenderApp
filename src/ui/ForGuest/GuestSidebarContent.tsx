@@ -12,7 +12,7 @@ export function GuestSidebarContent({
   currentUserName: string;
   onMarkAsRead: () => void;
 }) {
-  if (!selectedSchedule) return <div className="empty-state">タスクを選択してください</div>;
+  if (!selectedSchedule) return <div className="empty-state">予定を選択してください</div>;
 
   return <ScheduleDetail schedule={selectedSchedule} role="Guest" currentUserId={currentUserId} currentUserName={currentUserName} onMarkAsRead={onMarkAsRead} />;
 }

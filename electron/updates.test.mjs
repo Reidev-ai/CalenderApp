@@ -106,6 +106,7 @@ test("backup failure prevents installation", async () => {
   await manager.install();
   assert.equal(manager.getStatus().phase, "error");
   assert.deepEqual(updater.installs, []);
+  assert.match(manager.getStatus().message, /データをバックアップできなかった/);
 });
 
 test("development and unsupported platforms never start updating", async () => {

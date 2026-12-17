@@ -6,6 +6,8 @@ export type DesktopResponse = { ok: true; data: unknown } | { ok: false; error: 
 declare global {
   interface Window {
     calendarDesktop?: {
+      setScale: (percent: number) => void;
+      prepareShare: (file: { format: "png" | "xlsx"; bytes: Uint8Array; period: string }) => Promise<void>;
       request: (request: DesktopRequest) => Promise<DesktopResponse>;
       updates: {
         getStatus: () => Promise<UpdateStatus>;

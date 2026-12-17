@@ -38,9 +38,10 @@ async function remainWaitingForRestart() {
 try {
   app = await _electron.launch({ executablePath: require("electron"), args: [resolve(".")], env, timeout: 45000 });
   page = await app.firstWindow();
+  await page.getByRole("button", { name: "スキップ", exact: true }).click();
   page.setDefaultTimeout(15000);
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.getByRole("button", { name: "メンバー管理", exact: true }).waitFor();
+  await page.getByRole("button", { name: "アカウント", exact: true }).waitFor();
   assert.equal(await page.locator(".desktop-update-button").count(), 0);
   // Stub only the test process IPC. No release is fetched and no installer is run.
   await app.evaluate(({ ipcMain, BrowserWindow }) => {
@@ -73,7 +74,7 @@ try {
     assert.ok(viewport.scrollWidth <= viewport.width);
   }
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 840));
-  await page.getByRole("button", { name: "新規作成", exact: true }).first().click();
+  await page.getByRole("button", { name: "予定を追加", exact: true }).first().click();
   await page.getByLabel("現場名", { exact: true }).fill("保存前の編集内容");
   await page.getByRole("button", { name: "更新", exact: true }).click();
   await page.getByText("編集中の内容を保存またはキャンセルしてから更新してください。", { exact: true }).waitFor();
@@ -85,7 +86,7 @@ try {
   await emit({ phase: "downloading", version: "0.1.2", percent: 61 });
   assert.ok(await page.getByRole("button", { name: "更新 61%", exact: true }).isDisabled());
   await page.screenshot({ path: join(artifacts, "progress.png") });
-  await page.getByRole("button", { name: "新規作成", exact: true }).first().click();
+  await page.getByRole("button", { name: "予定を追加", exact: true }).first().click();
   await page.getByLabel("現場名", { exact: true }).fill("ダウンロード中の編集内容");
   await emit({ phase: "downloaded", version: "0.1.2", percent: 100 });
   await remainWaitingForRestart();
@@ -112,12 +113,12 @@ try {
   await page.getByRole("button", { name: "更新中", exact: true }).waitFor();
   assert.deepEqual(await counts(), { download: 1, install: 1 });
   await emit({ phase: "error", version: "0.1.2", message: "retry" });
-  await page.getByRole("button", { name: "更新を再試行", exact: true }).click();
+  await page.getByRole("button", { name: "もう一度更新", exact: true }).click();
   await page.getByRole("button", { name: "更新 0%", exact: true }).waitFor();
   await emit({ phase: "error", version: "0.1.2", message: "offline" });
-  await page.getByRole("button", { name: "更新を再試行", exact: true }).waitFor();
+  await page.getByRole("button", { name: "もう一度更新", exact: true }).waitFor();
   assert.deepEqual(await counts(), { download: 2, install: 1 });
-  await page.getByRole("button", { name: "更新を再試行", exact: true }).click();
+  await page.getByRole("button", { name: "もう一度更新", exact: true }).click();
   await emit({ phase: "downloaded", version: "0.1.2", percent: 100 });
   await page.getByRole("button", { name: "アプリを再起動して更新", exact: true }).waitFor();
   await page.waitForTimeout(300);

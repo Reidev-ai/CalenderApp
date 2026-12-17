@@ -9,6 +9,7 @@ import { ComparisonBadge } from "./ComparisonBadge";
 type SideBarProps = {
   comparison?: CalendarComparison;
   open: boolean;
+  onClose: () => void;
   role: UserRole;
   mode: SidebarMode;
   mobileHeightDvh: number;
@@ -39,6 +40,7 @@ type SideBarProps = {
 export function SideBar({
   comparison,
   open,
+  onClose,
   role,
   mode,
   mobileHeightDvh,
@@ -66,13 +68,17 @@ export function SideBar({
   onDirtyChange,
 }: SideBarProps) {
   return (
-    <aside className={`sidebar ${open ? "open" : ""}`} style={{ "--mobile-sidebar-height": `${mobileHeightDvh}dvh` } as CSSProperties}>
-      <button className="sidebar-resize-handle" aria-label="サイドバー幅変更" onPointerDown={onStartResize} />
+    <aside id="schedule-sidebar" aria-labelledby="schedule-sidebar-title" className={`sidebar ${open ? "open" : ""}`} style={{ "--mobile-sidebar-height": `${mobileHeightDvh}dvh` } as CSSProperties}>
+      <button className="sidebar-resize-handle" aria-label="予定欄の幅を変える" onPointerDown={onStartResize} />
       <div className="sidebar-header">
+        <div className="sidebar-heading">
+          <h2 id="schedule-sidebar-title">予定の詳細</h2>
+          <button className="icon-button" aria-label="予定欄を閉じる" onClick={onClose}>×</button>
+        </div>
         <div className="mode-tabs">
-          {(role === "Admin" || (role === "User" && selectedSchedule?.isPersonal)) && <button className={mode === "edit" ? "active" : ""} onClick={() => onModeChange("edit")}>編集</button>}
-          <button className={mode === "detail" ? "active" : ""} onClick={() => onModeChange("detail")}>詳細</button>
-          <button className={mode === "overlapList" ? "active" : ""} onClick={() => onModeChange("overlapList")}>一覧</button>
+          {(role === "Admin" || (role === "User" && selectedSchedule?.isPersonal)) && <button className={mode === "edit" ? "active" : ""} aria-pressed={mode === "edit"} onClick={() => onModeChange("edit")}>編集</button>}
+          <button className={mode === "detail" ? "active" : ""} aria-pressed={mode === "detail"} onClick={() => onModeChange("detail")}>詳細</button>
+          <button className={mode === "overlapList" ? "active" : ""} aria-pressed={mode === "overlapList"} onClick={() => onModeChange("overlapList")}>一覧</button>
         </div>
       </div>
       {mode === "overlapList" ? (
@@ -126,7 +132,7 @@ function OverlapTaskList({
 }) {
   return (
     <div className="overlap-list">
-      <p className="list-note">表示しきれなかったタスク</p>
+      <p className="list-note">表示しきれなかった予定</p>
       {schedules.map((schedule) => {
         const isUnread = isUnreadForCurrentUser(schedule, role, currentUserId, currentUserName);
 

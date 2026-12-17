@@ -44,11 +44,20 @@ function sites(wb){return wb.worksheets.flatMap(sheet=>{const values=[];sheet.ea
 try{
   app=await _electron.launch({executablePath:require('electron'),args:[root],env});
   page=await app.firstWindow();page.setDefaultTimeout(30000);page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
+  await page.getByRole("button", { name: "スキップ", exact: true }).click();
   await page.setViewportSize({width:1280,height:840});
-  await page.getByRole('button',{name:'メンバー管理',exact:true}).click();
+  await page.getByRole('button',{name:'アカウント',exact:true}).click();
   for(const name of ['山田','田中']){
     await page.getByLabel('新しいメンバー名').fill(name);await page.locator('.local-member-add button').click();
     await page.getByLabel(name+'の名前',{exact:true}).waitFor();
+  }
+  await page.getByRole('tab',{name:'送信先'}).click();
+  for (const [name,address] of [['山田','demo+qa@example.com'],['田中','demo2@example.com']]) {
+    await page.getByRole('button',{name:name+'の送信先'}).click();
+    await page.getByLabel('メールアドレス').fill(address);
+    assert.equal(await page.getByText(/LINE/).count(),0);
+    await page.getByRole('button',{name:'送信先を保存'}).click();
+    await page.getByText(address).waitFor();
   }
   const month=await page.evaluate(async()=>{
     const request=async(method,path,body)=>{const r=await window.calendarDesktop.request({method,path,body});if(!r.ok)throw Error(r.error);return r.data;};
@@ -66,15 +75,47 @@ try{
   });
   await page.reload();
   await page.getByRole('button',{name:'設定',exact:true}).first().click();
-  await page.getByRole('button',{name:'画像出力を開く',exact:true}).click();
-  await page.getByLabel('出力形式',{exact:true}).selectOption('xlsx');
+  await page.getByRole('button',{name:'拡大',exact:true}).click();
+  await page.waitForFunction(()=>localStorage.getItem("calendar-scale")==="110");
+  await page.reload();
+  await page.getByRole('button',{name:'設定',exact:true}).first().click();
+  assert.equal(await page.locator('.scale-buttons .secondary-button').textContent(),'110%');
+  await page.getByRole('button',{name:'100%に戻す'}).click();
+  await page.getByRole('button',{name:'画像・Excelで保存',exact:true}).click();
+  await app.evaluate(({shell,BrowserWindow})=>{
+    globalThis.filesForTest=[];
+    shell.showItemInFolder = path => { globalThis.filesForTest.push(path); };
+    BrowserWindow.getAllWindows()[0].webContents.setWindowOpenHandler(({url})=>{
+      globalThis.draftForTest=url;
+      return {action:'deny'};
+    });
+  });
+  await page.getByRole('button',{name:'一斉送信'}).click();
+  await page.getByRole('button',{name:'Gmailで作成'}).click();
+  await page.locator('.bulk-dialog [role=status]').filter({hasText:'フォルダー'}).waitFor();
+  const draft=new URL(await app.evaluate(()=>globalThis.draftForTest));
+  assert.equal(draft.searchParams.get('bcc'),'demo+qa@example.com,demo2@example.com');
+  assert.equal(draft.searchParams.has('to'),false);
+  const preparedPng=await readFile(await app.evaluate(()=>globalThis.filesForTest[0]));
+  assert.equal(preparedPng.toString('base64'),(await page.locator('.export-preview img').first().getAttribute('src')).split(',')[1]);
+  assert.ok(await page.locator('.capture-options').evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await page.screenshot({path:join(artifacts,'quick.png')});
+  await page.locator('.bulk-dialog .secondary-button').click();
+  await page.getByLabel('保存形式',{exact:true}).selectOption('xlsx');
+  await page.getByRole('button',{name:'一斉送信'}).click();
+  await page.getByRole('button',{name:'Gmailで作成'}).click();
+  await page.locator('.bulk-dialog [role=status]').filter({hasText:'フォルダー'}).waitFor();
+  const preparedExcel=new ExcelJS.Workbook();
+  await preparedExcel.xlsx.readFile(await app.evaluate(()=>globalThis.filesForTest[1]));
+  assert.equal(preparedExcel.worksheets.length,3);
+  await page.locator('.bulk-dialog .secondary-button').click();
   assert.equal(await page.getByLabel('Excelの対象月').inputValue(),`${month.year}年${month.month}月`);
   const full=await download('monthly-all.xlsx');
   assert.equal(full.name,`${month.prefix}.xlsx`);
   assert.deepEqual(full.wb.worksheets.map(s=>s.name),['1〜10日','11〜20日',`21〜${month.last}日`]);
   assert.equal(sites(full.wb).length,7);
   assert.equal(full.wb.worksheets[0].getCell('C3').value,'山田のみ');
-  await page.getByLabel('出力対象',{exact:true}).selectOption('members');
+  await page.getByLabel('保存する範囲',{exact:true}).selectOption('members');
   assert.ok(await page.locator('.capture-member-list').getByLabel('山田',{exact:true}).isChecked());
   assert.ok(await page.locator('.capture-member-list').getByLabel('田中',{exact:true}).isChecked());
   const both=await download('monthly-both-members.xlsx');
@@ -86,9 +127,9 @@ try{
   assert.ok(await page.getByRole('button',{name:'Excelを保存',exact:true}).isDisabled());
   await page.locator('.capture-member-list').getByLabel('山田',{exact:true}).check();
   await ready();
-  await page.getByLabel('プレビューの倍率').selectOption('1');
+  await page.getByLabel('見本の表示倍率').selectOption('1');
   assert.ok(await page.locator('.export-preview-viewport').evaluate(el=>el.scrollWidth>el.clientWidth));
-  await page.getByLabel('プレビューの倍率').selectOption('fit');
+  await page.getByLabel('見本の表示倍率').selectOption('fit');
   for(const size of [{width:1280,height:840},{width:980,height:680},{width:390,height:720}]){
     await page.setViewportSize(size);await ready();await page.screenshot({path:join(artifacts,`panel-${size.width}.png`)});
     const button=await page.getByRole('button',{name:'Excelを保存',exact:true}).boundingBox();
@@ -101,47 +142,47 @@ try{
   await page.locator('.setting-drawer.open .icon-button').count().then(async count=>{if(count)await page.locator('.setting-drawer.open .icon-button').first().click();});
   await page.locator('.segmented-control').getByRole('button',{name:'週',exact:true}).click();
   await page.getByRole('button',{name:'設定',exact:true}).first().click();
-  await page.getByRole('button',{name:'画像出力を開く',exact:true}).click();
-  await page.getByLabel('出力対象',{exact:true}).selectOption('current');
+  await page.getByRole('button',{name:'画像・Excelで保存',exact:true}).click();
+  await page.getByLabel('保存する範囲',{exact:true}).selectOption('current');
   const fromWeek=await download('monthly-from-week.xlsx');assert.equal(sites(fromWeek.wb).length,7);
   await page.getByRole('button',{name:'閉じる',exact:true}).click();
   await page.locator('.setting-drawer.open .drawer-header .icon-button').click();
   await page.locator('.segmented-control').getByRole('button',{name:'月',exact:true}).click();
   await page.getByRole('button',{name:'設定',exact:true}).first().click();
-  await page.getByRole('button',{name:'画像出力を開く',exact:true}).click();
-  await page.getByLabel('出力形式',{exact:true}).selectOption('png');
+  await page.getByRole('button',{name:'画像・Excelで保存',exact:true}).click();
+  await page.getByLabel('保存形式',{exact:true}).selectOption('png');
   await ready();
-  const png=page.getByAltText('カレンダー出力プレビュー');
+  const png=page.getByAltText('保存するカレンダーの見本');
   await png.waitFor();
   const pngInfo=await png.evaluate(async image=>{await image.decode();const canvas=document.createElement('canvas');canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data;let colored=0;for(let i=0;i<pixels.length;i+=4)if(pixels[i]<240||pixels[i+1]<240||pixels[i+2]<240)colored++;return {width:image.naturalWidth,height:image.naturalHeight,colored,src:image.src};});
   assert.equal(pngInfo.width,1920);assert.equal(pngInfo.height,1080);assert.ok(pngInfo.colored>1000);
-  const pngFile=await saveFile('PNGを保存','preview.png');
+  const pngFile=await saveFile('画像を保存','preview.png');
   assert.deepEqual(await readFile(pngFile.path),Buffer.from(pngInfo.src.split(',')[1],'base64'));
   await page.screenshot({path:join(artifacts,'preview-png.png')});
-  await page.getByLabel('出力対象',{exact:true}).selectOption('members');
+  await page.getByLabel('保存する範囲',{exact:true}).selectOption('members');
   await page.getByRole('button',{name:'全員',exact:true}).click();
   await ready();
-  const memberSelect=page.getByLabel('画像プレビューのメンバー');
+  const memberSelect=page.getByLabel('見本に表示するメンバー');
   const options=await memberSelect.locator('option').evaluateAll(options=>options.map(option=>({id:option.value,name:option.textContent})));
   const firstSource=await png.getAttribute('src');
   await memberSelect.selectOption(options[1].id);await ready();
   const secondSource=await png.getAttribute('src');assert.ok(secondSource!==firstSource,'Distinct monthly member tasks must produce different previews');
-  const zipFile=await saveFile('ZIPを保存','preview-members.zip');
+  const zipFile=await saveFile('まとめて保存','preview-members.zip');
   const zip=await JSZip.loadAsync(await readFile(zipFile.path));
   assert.equal(Object.keys(zip.files).length,2);
   const matching=Object.keys(zip.files).find(name=>name.includes(options[1].name));
   assert.equal(await zip.file(matching).async('base64'),secondSource.split(',')[1]);
   // Rapid changes must not restore a stale PNG or an earlier member selection.
-  await page.getByLabel('出力形式',{exact:true}).selectOption('xlsx');
-  await page.getByLabel('出力形式',{exact:true}).selectOption('png');
-  await page.getByLabel('出力形式',{exact:true}).selectOption('xlsx');
+  await page.getByLabel('保存形式',{exact:true}).selectOption('xlsx');
+  await page.getByLabel('保存形式',{exact:true}).selectOption('png');
+  await page.getByLabel('保存形式',{exact:true}).selectOption('xlsx');
   await ready();assert.equal(await png.count(),0);assert.equal(await page.getByRole('tab').count(),3);
   await page.screenshot({path:join(artifacts,'preview-excel.png')});
   await page.getByRole('button',{name:'閉じる',exact:true}).click();
-  await page.getByRole('button',{name:'画像出力を開く',exact:true}).click();await ready();
-  await page.getByLabel('出力形式',{exact:true}).selectOption('png');
+  await page.getByRole('button',{name:'画像・Excelで保存',exact:true}).click();await ready();
+  await page.getByLabel('保存形式',{exact:true}).selectOption('png');
   await page.getByRole('button',{name:'閉じる',exact:true}).click();
-  await page.getByRole('button',{name:'画像出力を開く',exact:true}).click();await ready();
+  await page.getByRole('button',{name:'画像・Excelで保存',exact:true}).click();await ready();
   await png.waitFor();
   assert.deepEqual(errors,[]);
   console.log('Artifacts:',artifacts);

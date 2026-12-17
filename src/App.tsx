@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { QuickShare } from "./ui/component/QuickShare";
+import { WelcomeGuide } from "./ui/component/WelcomeGuide";
+import { version } from "../package.json";
+import { connectionMessage, requestMessage } from "./utils/requestMessage";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
 import type { Workbook } from "exceljs";
 import { toPng } from "html-to-image";
 import JSZip from "jszip";
-import { Bell, CalendarDays, Check, ChevronLeft, ChevronRight, Download, GitCompareArrows, GripVertical, Menu, MessageSquare, PanelRightOpen, Plus, RotateCcw, Search, Settings, SlidersHorizontal, Trash2, Users } from "lucide-react";
+import { Bell, Funnel, Check, ChevronLeft, ChevronRight, Download, ExternalLink, GitCompareArrows, GripVertical, Menu, MessageSquare, PanelRightOpen, Plus, RotateCcw, Search, Settings, SlidersHorizontal, Trash2, Users } from "lucide-react";
 import { isDesktopApp, localSession, requestDesktop } from "./desktop";
 import { LocalMembersPanel } from "./ui/component/LocalMembersPanel";
 import { DesktopUpdateButton } from "./ui/component/DesktopUpdateButton";
@@ -10,8 +14,9 @@ import { mockSchedules } from "./mock/mockSchedules";
 import type { AuthSession, AuthUser, CalendarViewMode, JoinRequest, MemoImage, Schedule, SidebarMode, Tag, TaskCellPriorityItem, UserRole } from "./types";
 import { LoginView } from "./ui/Share/login/LoginView";
 import { CalendarDayDesktop, CalendarMonthDesktop, CalendarWeekDesktop, getScheduleSegmentForDate } from "./ui/component/CalendarViews";
+import { CalendarBrand } from "./ui/component/CalendarBrand";
 import { SideBar } from "./ui/component/SideBar";
-import { getMonthGridDays, getWeekDays, minutesToTime, timeToMinutes, toDateKey } from "./utils/time";
+import { formatDateLabel, formatMonthTitle, getMonthGridDays, getWeekDays, minutesToTime, timeToMinutes, toDateKey } from "./utils/time";
 import { createMonthlyWorkbook } from "./utils/exportMonthlyWorkbook";
 import { createWorkbookPreview } from "./utils/workbookPreview";
 import { CalendarExportPreview, type CalendarPreviewData } from "./ui/component/CalendarExportPreview";
@@ -28,7 +33,7 @@ const offlineStorageKey = "calender-offline-cache-v1";
 const authStorageKey = "calender-auth-v1";
 const memberDisplayNameStorageKey = "calender-member-display-names-v1";
 const taskCellPriorityStorageKey = "calender-task-cell-priority-v1";
-const mobileSidebarTopbarHeight = 64;
+const mobileSidebarTopbarHeight = 158;
 type CaptureTarget = "current" | "members";
 type CaptureFormat = "png" | "xlsx";
 type CapturePreviewData = Extract<CalendarPreviewData, { format: "png" }> | (Extract<CalendarPreviewData, { format: "xlsx" }> & { workbook: Workbook });
@@ -102,7 +107,7 @@ export default function App() {
   });
   const [selectedScheduleId, setSelectedScheduleId] = useState<string | null>(null);
   const [draftNewSchedule, setDraftNewSchedule] = useState<Schedule | null>(null);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(380);
   const [mobileSidebarHeight, setMobileSidebarHeight] = useState(42);
   const [settingOpen, setSettingOpen] = useState(false);
@@ -122,7 +127,7 @@ export default function App() {
   const [sidebarMode, setSidebarMode] = useState<SidebarMode>("edit");
   const [viewMode, setViewMode] = useState<CalendarViewMode>("month");
   const [overlapList, setOverlapList] = useState<Schedule[]>([]);
-  const [anchorDate, setAnchorDate] = useState(() => isDesktopApp ? new Date() : new Date("2026-05-11T09:00:00"));
+  const [anchorDate, setAnchorDate] = useState(() => new Date());
   const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
   const role = authSession?.user.role ?? "Guest";
   const [searchQuery, setSearchQuery] = useState("");
@@ -195,7 +200,8 @@ export default function App() {
   );
   const searchActive = searchQuery.trim() !== "" || memberFilters.length > 0 || tagFilters.length > 0 || scopeFilters.length > 0 || statusFilters.length > 0;
 
-  useEffect(() => {
+  // Child effects request group data as soon as the authenticated view mounts.
+  useLayoutEffect(() => {
     if (isDesktopApp) return;
     if (authSession) {
       localStorage.setItem(authStorageKey, JSON.stringify(authSession));
@@ -250,7 +256,7 @@ export default function App() {
       const target = event.target;
       if (!(target instanceof Element)) return;
       const dayCell = target.closest<HTMLElement>(".month-day-cell, .day-column");
-      if (dayCell?.dataset.dateKey === selectedDateKey) return;
+      if (dayCell && dayCell.dataset.dateKey === selectedDateKey) return;
       if (target.closest(
         [
           ".sidebar",
@@ -266,7 +272,10 @@ export default function App() {
           ".desktop-update-button",
           ".comparison-panel",
           ".comparison-overlay",
-          ".calendar-comparison-actions",
+          ".topbar",
+          ".month-day-cell",
+          ".month-task-chip",
+          ".task-cell",
         ].join(","),
       )) return;
 
@@ -275,7 +284,11 @@ export default function App() {
 
     document.addEventListener("pointerdown", handlePointerDown);
     return () => document.removeEventListener("pointerdown", handlePointerDown);
-  }, [draftNewSchedule, selectedScheduleId, dirtyEditor]);
+  }, [draftNewSchedule, selectedScheduleId, selectedDateKey, dirtyEditor]);
+
+  function sessionChanged() {
+    return !isDesktopApp && authSession?.token !== getStoredAuthToken();
+  }
 
   async function refreshServerData() {
     if (!authSession) return;
@@ -283,15 +296,17 @@ export default function App() {
 
     try {
       const authPayload = isDesktopApp ? { user: localSession.user } : await getApiJson<{ user: AuthUser }>("/api/auth/me");
+      if (sessionChanged()) return;
       setAuthSession((current) => current ? { ...current, user: authPayload.user } : current);
       const groupId = authPayload.user.groupId;
+      void refreshGroupMembers(groupId);
       const [schedulePayload, trashPayload, tagPayload, baselinePayload] = await Promise.all([
         getApiJson<{ schedules: Schedule[] }>("/api/schedules"),
         getApiJson<{ schedules: Schedule[] }>("/api/trash"),
         getApiJson<{ tags: Tag[] }>("/api/tags"),
         isDesktopApp ? requestDesktop<BaselineHistory>("GET", "/api/baselines") : Promise.resolve({ baselines: [], activeBaselineId: null }),
       ]);
-      void refreshGroupMembers(groupId);
+      if (sessionChanged()) return;
       const cache = isDesktopApp ? null : loadOfflineCache(groupId);
       const nextSchedules = cache ? mergeLatestSchedules(schedulePayload.schedules, cache.schedules) : schedulePayload.schedules;
       const nextTrashSchedules = cache ? mergeLatestSchedules(trashPayload.schedules, cache.trashSchedules) : trashPayload.schedules;
@@ -304,8 +319,9 @@ export default function App() {
       setOfflineMode(false);
       if (!isDesktopApp) saveOfflineCache(groupId, nextSchedules, nextTrashSchedules, tagPayload.tags);
     } catch (error) {
+      if (sessionChanged()) return;
       if (isDesktopApp) {
-        setApiMessage(error instanceof Error ? error.message : "PCのデータを読み込めませんでした");
+        setApiMessage(error instanceof Error ? error.message : "このパソコンのデータを読み込めませんでした");
         return;
       }
       const groupId = authSession.user.groupId;
@@ -315,11 +331,11 @@ export default function App() {
         setTrashSchedules(cache.trashSchedules);
         setTags(cache.tags);
         setOfflineMode(true);
-        setApiMessage("オフライン表示中です。APIに接続できないためローカルキャッシュを使っています。");
+        setApiMessage("最新の予定を読み込めないため、この端末に前回保存した予定を表示しています。");
         return;
       }
       setOfflineMode(true);
-      setApiMessage(error instanceof Error ? error.message : "APIからデータを取得できませんでした");
+      setApiMessage(error instanceof Error ? error.message : "予定を読み込めません。接続を確認してください。");
     }
   }
 
@@ -330,15 +346,18 @@ export default function App() {
 
     try {
       const payload = await getApiJson<{ users: AuthSession["user"][] }>(`/api/groups/${encodeURIComponent(groupId)}/members`);
+      if (sessionChanged()) return;
       setGroupUsers(payload.users);
       setGroupMembers(mergeMemberNames(fallbackMembers, payload.users.map((user) => user.name)));
     } catch (error) {
+      if (sessionChanged()) return;
       if (isDesktopApp) {
         setGroupMembersError(error instanceof Error ? error.message : "メンバーを読み込めませんでした");
         return;
       }
       try {
         const payload = await getApiJson<{ joinRequests: JoinRequest[] }>(`/api/join-requests?groupId=${encodeURIComponent(groupId)}`);
+        if (sessionChanged()) return;
         const approvedMembers = payload.joinRequests
           .filter((request) => request.status === "approved")
           .map((request) => request.user?.name)
@@ -347,8 +366,9 @@ export default function App() {
         setGroupUsers([]);
         setGroupMembersError("");
       } catch {
+        if (sessionChanged()) return;
         setGroupMembers((current) => mergeMemberNames(fallbackMembers, current));
-        setGroupMembersError(error instanceof Error ? error.message : "グループメンバーを取得できませんでした");
+        setGroupMembersError(error instanceof Error ? error.message : "グループメンバーを読み込めませんでした");
       }
     }
   }
@@ -378,7 +398,7 @@ export default function App() {
   async function removeGroupMember(userId: string, memberName: string) {
     if (!authSession) return;
     if (!confirm(`${memberName} を完全に削除します。この操作は取り消せません。続けますか？`)) return;
-    const typedName = prompt(`削除するには「${memberName}」を完全入力、または「DELETE」と入力してください`);
+    const typedName = prompt(`確認のため「${memberName}」と入力してください。`);
     if (typedName !== memberName && typedName !== "DELETE") {
       setApiMessage("入力が一致しなかったため削除を中止しました");
       return;
@@ -454,14 +474,14 @@ export default function App() {
 
   function moveScheduleByDrag(schedule: Schedule, nextDate: string, nextStartMinutes: number) {
     if (role !== "Admin" && !(role === "User" && schedule.isPersonal && schedule.ownerUserId === authSession?.user.id)) {
-      setApiMessage("このタスクを移動する権限がありません");
+      setApiMessage("この予定を移動する権限がありません");
       return;
     }
     if (!confirmDiscardIfDirty()) return;
 
     const original = schedules.find((item) => item.id === schedule.id);
     if (!original) {
-      setApiMessage("移動対象のタスクが見つかりません");
+      setApiMessage("移動する予定が見つかりません");
       return;
     }
 
@@ -510,7 +530,7 @@ export default function App() {
       setDirtyEditor(false);
       setApiMessage("");
     } catch (error) {
-      setApiMessage(error instanceof Error ? error.message : "スケジュールを保存できませんでした");
+      setApiMessage(error instanceof Error ? error.message : "予定を保存できませんでした");
       throw error;
     }
   }
@@ -534,7 +554,7 @@ export default function App() {
 
   async function deleteSchedule(scheduleId: string) {
     const target = schedules.find((schedule) => schedule.id === scheduleId);
-    if (!target || !confirm("このタスクをゴミ箱に移動しますか？")) return;
+    if (!target || !confirm("この予定をごみ箱に移動しますか？")) return;
 
     try {
       const payload = await deleteApiJson<{ schedule: Schedule }>(`/api/schedules/${encodeURIComponent(scheduleId)}`);
@@ -545,7 +565,7 @@ export default function App() {
       setDirtyEditor(false);
       setApiMessage("");
     } catch (error) {
-      setApiMessage(error instanceof Error ? error.message : "スケジュールを削除できませんでした");
+      setApiMessage(error instanceof Error ? error.message : "予定を削除できませんでした");
     }
   }
 
@@ -557,7 +577,7 @@ export default function App() {
       setSelectedScheduleId(payload.schedule.id);
       setApiMessage("");
     } catch (error) {
-      setApiMessage(error instanceof Error ? error.message : "スケジュールを復元できませんでした");
+      setApiMessage(error instanceof Error ? error.message : "予定を元に戻せませんでした");
     }
   }
 
@@ -577,22 +597,23 @@ export default function App() {
     setDraftNewSchedule(null);
     setSelectedScheduleId(null);
     setSidebarMode("detail");
+    setSidebarOpen(false);
   }
 
   function createNewSchedule() {
     if (role !== "Admin" && role !== "User") return;
     if (!confirmDiscardIfDirty()) return;
-    const dateKey = selectedDateKey ?? toDateKey(new Date());
-    const { startTime, endTime } = getDefaultScheduleTimeRange(new Date());
+    const dateKey = selectedDateKey ?? toDateKey(anchorDate);
+    const { startTime, endTime, endDayOffset } = getDefaultScheduleTimeRange(new Date());
     const isPersonal = role === "User";
     const schedule: Schedule = {
       id: createScheduleId(),
       groupId: authSession?.user.groupId,
       ownerUserId: isPersonal ? authSession?.user.id : undefined,
-      siteName: isPersonal ? "個人タスク" : "新規現場",
+      siteName: isPersonal ? "個人の予定" : "新規現場",
       content: "",
       date: dateKey,
-      endDate: dateKey,
+      endDate: addDaysToDateKey(dateKey, endDayOffset),
       startTime,
       endTime,
       members: isPersonal && authSession?.user.name ? [authSession.user.name] : [],
@@ -671,11 +692,11 @@ export default function App() {
 
   async function addTag() {
     try {
-      const payload = await postApiJson<{ tag: Tag }>("/api/tags", { id: createScheduleId(), name: "新しいタグ", color: "#64748b" });
+      const payload = await postApiJson<{ tag: Tag }>("/api/tags", { id: createScheduleId(), name: "新しい分類", color: "#64748b" });
       setTags((current) => [...current, payload.tag]);
       setApiMessage("");
     } catch (error) {
-      setApiMessage(error instanceof Error ? error.message : "タグを追加できませんでした");
+      setApiMessage(error instanceof Error ? error.message : "分類を追加できませんでした");
     }
   }
 
@@ -685,7 +706,7 @@ export default function App() {
       setTags((current) => current.map((tag) => (tag.id === tagId ? payload.tag : tag)));
       setApiMessage("");
     } catch (error) {
-      setApiMessage(error instanceof Error ? error.message : "タグを更新できませんでした");
+      setApiMessage(error instanceof Error ? error.message : "分類を更新できませんでした");
     }
   }
 
@@ -703,14 +724,19 @@ export default function App() {
       setTagContextMenu(null);
       setApiMessage("");
     } catch (error) {
-      setApiMessage(error instanceof Error ? error.message : "タグを削除できませんでした");
+      setApiMessage(error instanceof Error ? error.message : "分類を削除できませんでした");
     }
   }
 
   function moveAnchor(step: number) {
+    setSelectedDateKey(null);
     setAnchorDate((current) => {
       const next = new Date(current);
-      if (viewMode === "month") next.setMonth(next.getMonth() + step);
+      if (viewMode === "month") {
+        next.setMonth(current.getMonth() + step, 1);
+        const lastDay = new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate();
+        next.setDate(Math.min(current.getDate(), lastDay));
+      }
       if (viewMode === "week") next.setDate(next.getDate() + step * 7);
       if (viewMode === "day") next.setDate(next.getDate() + step);
       return next;
@@ -721,11 +747,15 @@ export default function App() {
     if (!confirmDiscardIfDirty()) return;
     setDraftNewSchedule(null);
     setSelectedDateKey(dateKey);
+    setSelectedScheduleId(null);
     setAnchorDate(dateKeyToDate(dateKey));
-    if (hiddenSchedules.length > 0 || sidebarMode === "overlapList") {
+    if (hiddenSchedules.length > 0) {
       setOverlapList(hiddenSchedules);
       setSidebarMode("overlapList");
       setSidebarOpen(true);
+    } else {
+      setSidebarMode("detail");
+      setSidebarOpen(false);
     }
   }
 
@@ -743,7 +773,7 @@ export default function App() {
   const renderCalendarImage = useCallback((schedulesForCapture: Schedule[], isCurrent: () => boolean = () => true, comparisonForCapture?: CalendarComparison) => {
     // Preview refreshes and multi-member downloads share one hidden render stage.
     const render = captureQueueRef.current.then(async () => {
-      if (!isCurrent()) throw new Error("プレビューの作成を中止しました");
+      if (!isCurrent()) throw new Error("見本の作成を中止しました");
       setCaptureSchedules(schedulesForCapture);
       setCaptureComparison(comparisonForCapture);
       setCaptureRendering(true);
@@ -751,9 +781,9 @@ export default function App() {
         await document.fonts.ready;
         await nextAnimationFrame();
         await nextAnimationFrame();
-        if (!isCurrent()) throw new Error("プレビューの作成を中止しました");
-        if (!captureStageRef.current) throw new Error("画像出力の準備ができませんでした");
-        return await toPng(captureStageRef.current, { width: 1920, height: 1080, pixelRatio: 1, cacheBust: true, backgroundColor: "#ffffff" });
+        if (!isCurrent()) throw new Error("見本の作成を中止しました");
+        if (!captureStageRef.current) throw new Error("画像の保存準備ができませんでした");
+        return await toPng(captureStageRef.current, { width: 1920, height: 1080, pixelRatio: 1, cacheBust: true, skipFonts: true, backgroundColor: "#ffffff" });
       } finally {
         setCaptureRendering(false);
         setCaptureSchedules(null);
@@ -800,7 +830,7 @@ export default function App() {
           }
           if (!cancelled) setCapturePreview({ input: capturePreviewInput, data });
         } catch (error) {
-          if (!cancelled) setCapturePreview({ input: capturePreviewInput, error: error instanceof Error ? error.message : "プレビューを作成できませんでした" });
+          if (!cancelled) setCapturePreview({ input: capturePreviewInput, error: error instanceof Error ? error.message : "見本を作成できませんでした" });
         }
       })();
     }, 120);
@@ -827,7 +857,7 @@ export default function App() {
     if (captureLoading || currentCapturePreview?.data?.format !== "png") return;
     const exportUsers = captureExportUsers;
     if (exportUsers.length === 0) {
-      setApiMessage("出力対象のメンバーがいません");
+      setApiMessage("保存する範囲のメンバーがいません");
       return;
     }
 
@@ -883,7 +913,7 @@ export default function App() {
       setComparisonFocusId(null);
       return true;
     } catch (error) {
-      setComparisonError(error instanceof Error ? error.message : "保存状態を更新できませんでした");
+      setComparisonError(error instanceof Error ? error.message : "記録を更新できませんでした");
       return false;
     } finally { setBaselineSaving(false); }
   }
@@ -905,10 +935,11 @@ export default function App() {
   }
 
   function clearLocalCache() {
+    if (!confirm("すべてのグループのキャッシュをこの端末から削除しますか？\n共有カレンダーの予定は消えません。この端末にしかない変更は元に戻せません。")) return;
     clearCalendarLocalCache();
     setSchedules([]);
     setTrashSchedules([]);
-    setApiMessage("ローカルキャッシュを削除しました");
+    setApiMessage("この端末のキャッシュを削除しました");
     if (authSession) void refreshServerData();
   }
 
@@ -916,19 +947,48 @@ export default function App() {
     return <LoginView onAuthenticated={setAuthSession} />;
   }
 
-  const sidebarTitleButton = (
-    <div className="calendar-comparison-actions">
-    {isDesktopApp && <button className="icon-button comparison-open-button" aria-label="状態と差分を開く" title="状態を保存・差分を確認" onClick={() => { setComparisonFocusId(null); setComparisonOpen(true); }}><GitCompareArrows size={18} />{baseline && scheduleChanges.length > 0 && <span className="comparison-count">{scheduleChanges.length}</span>}</button>}
-    <button className="icon-button calendar-title-sidebar-button" aria-label={sidebarOpen ? "サイドバーを閉じる" : "サイドバーを開く"} onClick={() => setSidebarOpen((value) => !value)}>
-      <PanelRightOpen size={18} />
-    </button>
+  const periodTitle = viewMode === "month" ? formatMonthTitle(anchorDate)
+    : viewMode === "week" ? `${weekDates[0].getFullYear()}年 ${formatDateLabel(weekDates[0])} – ${formatDateLabel(weekDates[6])}`
+    : `${anchorDate.getFullYear()}年${anchorDate.getMonth() + 1}月${anchorDate.getDate()}日`;
+  const calendarTitleActions = (
+    <div className="calendar-title-actions">
+      <h1 aria-live="polite" className={viewMode}>{periodTitle}</h1>
+      <div className="calendar-period-nav" role="group" aria-label="表示期間">
+        <button className="icon-button" aria-label="前へ" onClick={() => moveAnchor(-1)}><ChevronLeft size={20} /></button>
+        <button className="icon-button" aria-label="次へ" onClick={() => moveAnchor(1)}><ChevronRight size={20} /></button>
+        <button className="secondary-button" onClick={goToday}>今日</button>
+      </div>
+      <div className="segmented-control" role="group" aria-label="表示切替">
+        <button className={viewMode === "month" ? "active" : ""} aria-pressed={viewMode === "month"} onClick={() => changeViewMode("month")}>月</button>
+        <button className={viewMode === "week" ? "active" : ""} aria-pressed={viewMode === "week"} onClick={() => changeViewMode("week")}>週</button>
+        <button className={viewMode === "day" ? "active" : ""} aria-pressed={viewMode === "day"} onClick={() => changeViewMode("day")}>日</button>
+      </div>
     </div>
   );
 
   return (
     <div className="app-shell">
+      <a className="skip-link" href="#calendar-workspace">カレンダーへ移動</a>
       <TopBar
-        viewMode={viewMode}
+        periodControls={calendarTitleActions}
+        tools={<>
+          {isDesktopApp && (
+            <button className="secondary-button comparison-open-button" aria-label="予定の変更点を開く"
+              title="今の予定を記録して、後から変更点を確認できます" onClick={() => { setComparisonFocusId(null); setComparisonOpen(true); }}>
+              <GitCompareArrows size={22} aria-hidden="true" />
+              <span>変更点</span>
+              {baseline && scheduleChanges.length > 0 && <span className="comparison-count">{scheduleChanges.length}</span>}
+            </button>
+          )}
+          <button className="secondary-button export-shortcut" onClick={() => setCapturePanelOpen(true)}>
+            <Download size={22} aria-hidden="true" />画像・Excel
+          </button>
+          {!sidebarOpen && (selectedSchedule || sidebarMode === "overlapList") && (
+            <button className="icon-button" aria-controls="schedule-sidebar" aria-label="予定欄を開く" onClick={() => setSidebarOpen(true)}>
+              <PanelRightOpen size={20} />
+            </button>
+          )}
+        </>}
         role={role}
         searchQuery={searchQuery}
         memberFilters={memberFilters}
@@ -953,7 +1013,6 @@ export default function App() {
         onGroupMembersRefresh={() => refreshGroupMembers(authSession.user.groupId)}
         onOpenSetting={() => setSettingOpen(true)}
         onOpenNotifications={() => setNotificationOpen((value) => !value)}
-        onViewModeChange={changeViewMode}
         onLogout={logout}
         onSearchQueryChange={setSearchQuery}
         onMemberFiltersChange={setMemberFilters}
@@ -961,18 +1020,17 @@ export default function App() {
         onStatusFiltersChange={setStatusFilters}
         onTagFiltersChange={setTagFilters}
         onCreateNew={createNewSchedule}
-        onToday={goToday}
-        onPrevious={() => moveAnchor(-1)}
-        onNext={() => moveAnchor(1)}
       />
       <main
+        id="calendar-workspace"
+        tabIndex={-1}
         className={`workspace ${sidebarOpen ? "sidebar-visible" : "sidebar-hidden"}`}
         style={{
-          gridTemplateColumns: sidebarOpen ? `minmax(0, 1fr) ${sidebarWidth}px` : "minmax(0, 1fr) 0px",
+          gridTemplateColumns: sidebarOpen ? `minmax(0, 1fr) min(${sidebarWidth}px, 46vw)` : "minmax(0, 1fr) 0px",
           "--mobile-sidebar-height": `${mobileSidebarHeight}dvh`,
         } as CSSProperties}
       >
-        {(apiMessage || offlineMode) && <div className="api-message-banner">{offlineMode ? "オフライン表示中" : apiMessage}</div>}
+        {(apiMessage || offlineMode) && <div className="api-message-banner" role="status">{apiMessage || "最新の予定を読み込めません。接続を確認してください。"}</div>}
         {searchActive && (
           <SearchResultPanel
             schedules={visibleSchedules}
@@ -1016,7 +1074,7 @@ export default function App() {
             currentUserName={authSession.user.name}
             taskCellPriority={taskCellPriority}
             selectedDateKey={selectedDateKey}
-            titleAction={sidebarTitleButton}
+            hideTitle
             onSelectDate={selectDate}
             onSelectSchedule={openSchedule}
             onOpenHiddenList={openOverlapList}
@@ -1033,7 +1091,7 @@ export default function App() {
             currentUserId={authSession.user.id}
             currentUserName={authSession.user.name}
             taskCellPriority={taskCellPriority}
-            titleAction={sidebarTitleButton}
+            hideTitle
             onSelectSchedule={openSchedule}
             onOpenOverlapList={openOverlapList}
             onMoveSchedule={moveScheduleByDrag}
@@ -1049,7 +1107,7 @@ export default function App() {
             currentUserId={authSession.user.id}
             currentUserName={authSession.user.name}
             taskCellPriority={taskCellPriority}
-            titleAction={sidebarTitleButton}
+            hideTitle
             onSelectSchedule={openSchedule}
             onOpenOverlapList={openOverlapList}
             onMoveSchedule={moveScheduleByDrag}
@@ -1057,6 +1115,7 @@ export default function App() {
         )}
         <SideBar
           open={sidebarOpen}
+          onClose={() => setSidebarOpen(false)}
           role={role}
           mode={sidebarMode}
           mobileHeightDvh={mobileSidebarHeight}
@@ -1145,6 +1204,7 @@ export default function App() {
           <div className="calendar-capture-stage" ref={captureStageRef}>
             {viewMode === "month" ? (
               <CalendarMonthDesktop
+                showTimeRange
                 anchorDate={anchorDate}
                 monthDates={monthDates}
                 schedules={captureSchedules ?? visibleSchedules}
@@ -1207,10 +1267,11 @@ export default function App() {
 }
 
 type TopBarProps = {
+  periodControls: ReactNode;
+  tools: ReactNode;
   updateBlocked: boolean;
   onUpdateBlocked: () => void;
   onWorkspaceRefresh: () => Promise<void>;
-  viewMode: CalendarViewMode;
   role: UserRole;
   searchQuery: string;
   memberFilters: string[];
@@ -1232,7 +1293,6 @@ type TopBarProps = {
   onGroupMembersRefresh: () => void;
   onOpenSetting: () => void;
   onOpenNotifications: () => void;
-  onViewModeChange: (mode: CalendarViewMode) => void;
   onLogout: () => void;
   onSearchQueryChange: (query: string) => void;
   onMemberFiltersChange: (members: string[]) => void;
@@ -1240,16 +1300,14 @@ type TopBarProps = {
   onStatusFiltersChange: (statuses: string[]) => void;
   onTagFiltersChange: (tags: string[]) => void;
   onCreateNew: () => void;
-  onToday: () => void;
-  onPrevious: () => void;
-  onNext: () => void;
 };
 
 function TopBar({
+  periodControls,
+  tools,
   updateBlocked,
   onUpdateBlocked,
   onWorkspaceRefresh,
-  viewMode,
   role,
   searchQuery,
   memberFilters,
@@ -1271,7 +1329,6 @@ function TopBar({
   onGroupMembersRefresh,
   onOpenSetting,
   onOpenNotifications,
-  onViewModeChange,
   onLogout,
   onSearchQueryChange,
   onMemberFiltersChange,
@@ -1279,9 +1336,6 @@ function TopBar({
   onStatusFiltersChange,
   onTagFiltersChange,
   onCreateNew,
-  onToday,
-  onPrevious,
-  onNext,
 }: TopBarProps) {
   const [filterOpen, setFilterOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -1307,7 +1361,7 @@ function TopBar({
       const payload = await getApiJson<{ joinRequests: JoinRequest[] }>(`/api/join-requests?groupId=${encodeURIComponent(groupId)}`);
       setJoinRequests(payload.joinRequests);
     } catch (error) {
-      setJoinRequestMessage(error instanceof Error ? error.message : "承認待ちを取得できませんでした");
+      setJoinRequestMessage(error instanceof Error ? error.message : "承認待ちの一覧を読み込めませんでした");
     } finally {
       setJoinRequestLoading(false);
     }
@@ -1330,25 +1384,49 @@ function TopBar({
 
   return (
     <header className="topbar">
-      <button className="icon-button mobile-menu-button" aria-label="メニュー" onClick={() => setMobileMenuOpen(true)}>
-        <Menu size={18} />
-      </button>
+      <div className="masthead">
+        <button className="icon-button mobile-menu-button" aria-label="メニュー" onClick={() => setMobileMenuOpen(true)}>
+          <Menu size={18} />
+        </button>
+        <CalendarBrand />
+        <div className="topbar-group masthead-actions">
+          {!isDesktopApp && <button className="icon-button notification-button" aria-label="通知" title={unreadCount ? "未確認の変更 " + unreadCount + "件" : "通知"} onClick={onOpenNotifications}>
+            <Bell size={18} />
+            {unreadCount > 0 && <span className="notification-dot" />}
+          </button>}
+          <button className="secondary-button account-avatar-button" title="アカウント" aria-label="アカウント" onClick={() => setAccountPanelOpen(true)}>
+            {isDesktopApp ? <><Users size={22} aria-hidden="true" /><span>アカウント</span></> : userInitial}
+            {pendingJoinRequests.length > 0 && <span className="account-pending-badge">{pendingJoinRequests.length}</span>}
+          </button>
+          {tools}
+          <button className="secondary-button masthead-settings" aria-label="設定" onClick={onOpenSetting}>
+            <Settings size={22} aria-hidden="true" />
+            <span>設定</span>
+          </button>
+          {isDesktopApp && <DesktopUpdateButton blocked={updateBlocked || accountPanelOpen || mobileMenuOpen} onBlocked={onUpdateBlocked} />}
+        </div>
+      </div>
       <div className="topbar-group topbar-primary-actions">
+        {periodControls}
         <div className="search-root">
           <div className="search-box">
-            <Search size={16} />
-            <input value={searchQuery} placeholder="検索" onChange={(event) => onSearchQueryChange(event.target.value)} />
+            <Search size={20} />
+            <input value={searchQuery} aria-label="予定を検索" placeholder="予定を検索" onChange={(event) => onSearchQueryChange(event.target.value)} />
           </div>
         </div>
         <div className="filter-menu-root">
-          <button className={`secondary-button filter-button ${hasFilter ? "active-filter" : ""}`} onClick={() => setFilterOpen((value) => !value)}>
-            <SlidersHorizontal size={16} />
-            <span className="button-label">フィルター</span>
+          <button aria-label="絞り込み" className={`secondary-button filter-button ${hasFilter ? "active-filter" : ""}`} aria-expanded={filterOpen} onClick={() => setFilterOpen((value) => !value)}>
+            <Funnel size={20} />
+            <span className="button-label">絞り込み</span>
           </button>
           {filterOpen && (
             <>
-              <button className="panel-light-dismiss" aria-label="フィルターを閉じる" onClick={() => setFilterOpen(false)} />
+              <button className="panel-light-dismiss" aria-label="絞り込みの外側" tabIndex={-1} onClick={() => setFilterOpen(false)} />
               <div className="filter-popover">
+                <div className="filter-popover-heading">
+                  <strong>絞り込み</strong>
+                  <button className="icon-button" type="button" aria-label="絞り込みを閉じる" onClick={() => setFilterOpen(false)}>×</button>
+                </div>
                 <div className="filter-field">
                   <span>メンバー</span>
                   <div className="filter-check-list">
@@ -1394,12 +1472,12 @@ function TopBar({
                         checked={statusFilters.includes("unread")}
                         onChange={() => onStatusFiltersChange(toggleListValue(statusFilters, "unread"))}
                       />
-                      <span>未確認タスク</span>
+                      <span>未確認の予定</span>
                     </label>
                   </div>
                 </div>}
                 <div className="filter-field">
-                  <span>タグ</span>
+                  <span>分類</span>
                   <div className="filter-check-list">
                     {tags.map((tag) => (
                       <label className="filter-check-item" key={tag.id}>
@@ -1418,48 +1496,12 @@ function TopBar({
             </>
           )}
         </div>
-        <button className="icon-button" aria-label="設定" onClick={onOpenSetting}>
-          <Settings size={18} />
-        </button>
-        {!isDesktopApp && <button className="icon-button notification-button" aria-label="通知" onClick={onOpenNotifications}>
-          <Bell size={18} />
-          {unreadCount > 0 && <span className="notification-dot" />}
-        </button>}
         {(role === "Admin" || role === "User") && (
-          <button className="primary-button" onClick={onCreateNew}>
-            <Plus size={16} />
-            <span className="button-label">新規作成</span>
+          <button className="primary-button" aria-label="予定を追加" onClick={onCreateNew}>
+            <Plus size={20} />
+            <span className="button-label">予定を追加</span>
           </button>
         )}
-      </div>
-      <div className="topbar-group">
-        <div className="segmented-control" aria-label="表示切替">
-          <button className={viewMode === "month" ? "active" : ""} onClick={() => onViewModeChange("month")}>月</button>
-          <button className={viewMode === "week" ? "active" : ""} onClick={() => onViewModeChange("week")}>週</button>
-          <button className={viewMode === "day" ? "active" : ""} onClick={() => onViewModeChange("day")}>日</button>
-        </div>
-        <label className="view-mode-select" aria-label="表示切替">
-          <select value={viewMode} onChange={(event) => onViewModeChange(event.target.value as CalendarViewMode)}>
-            <option value="month">月</option>
-            <option value="week">週</option>
-            <option value="day">日</option>
-          </select>
-        </label>
-        <button className="secondary-button" onClick={onToday}>
-          <CalendarDays size={16} />
-          <span className="today-button-label">今日</span>
-        </button>
-        <button className="icon-button" aria-label="前へ" onClick={onPrevious}>
-          <ChevronLeft size={18} />
-        </button>
-        <button className="icon-button" aria-label="次へ" onClick={onNext}>
-          <ChevronRight size={18} />
-        </button>
-        <button className="account-avatar-button" title={isDesktopApp ? "メンバー管理" : "アカウント"} aria-label={isDesktopApp ? "メンバー管理" : "アカウント"} onClick={() => setAccountPanelOpen(true)}>
-          {isDesktopApp ? <Users size={18} /> : userInitial}
-          {pendingJoinRequests.length > 0 && <span className="account-pending-badge">{pendingJoinRequests.length}</span>}
-        </button>
-        {isDesktopApp && <DesktopUpdateButton blocked={updateBlocked || accountPanelOpen || mobileMenuOpen} onBlocked={onUpdateBlocked} />}
       </div>
       {accountPanelOpen && isDesktopApp && <LocalMembersPanel members={groupUsers} onRefresh={onWorkspaceRefresh} onClose={() => setAccountPanelOpen(false)} />}
       {accountPanelOpen && !isDesktopApp && (
@@ -1470,14 +1512,14 @@ function TopBar({
               <div className="account-avatar-large">{userInitial}</div>
               <div className="account-panel-user">
                 <h2>{userName}</h2>
-                <p>{role}</p>
+                <p>{role === "Admin" ? "管理者" : role === "User" ? "一般" : "ゲスト"}</p>
               </div>
               <button className="icon-button" aria-label="アカウントパネルを閉じる" onClick={() => setAccountPanelOpen(false)}>×</button>
             </div>
             <div className="account-panel-section">
               <h3>グループ</h3>
               <div className="account-info-row">
-                <span>グループID</span>
+                <span>グループの参加コード</span>
                 <strong>{groupId}</strong>
               </div>
               <div className="account-member-list">
@@ -1500,8 +1542,8 @@ function TopBar({
                           }}
                         />
                         <select value={member.role} onChange={(event) => onUpdateGroupMember(member.id, { role: event.target.value as UserRole })}>
-                          <option value="Admin">Admin</option>
-                          <option value="User">User</option>
+                          <option value="Admin">管理者</option>
+                          <option value="User">一般</option>
                         </select>
                         <button className="icon-button" aria-label={`${member.name}を削除`} onClick={() => onRemoveGroupMember(member.id, member.name)}>
                           <Trash2 size={15} />
@@ -1510,7 +1552,7 @@ function TopBar({
                     );
                   })
                 ) : groupMembers.length === 0 ? (
-                  <div className="empty-state compact">{groupMembersError ? "メンバーを取得できません" : "メンバーはいません"}</div>
+                  <div className="empty-state compact">{groupMembersError ? "メンバーを読み込めません" : "メンバーはいません"}</div>
                 ) : (
                   groupMembers.map((member) => (
                     <div className="account-member-item" key={member}>
@@ -1572,13 +1614,13 @@ function TopBar({
               <button className="icon-button" aria-label="メニューを閉じる" onClick={() => setMobileMenuOpen(false)}>×</button>
             </div>
             <label className="mobile-action-search">
-              <Search size={16} />
-              <input value={searchQuery} placeholder="検索" onChange={(event) => onSearchQueryChange(event.target.value)} />
+              <Search size={20} />
+              <input value={searchQuery} aria-label="予定を検索" placeholder="予定を検索" onChange={(event) => onSearchQueryChange(event.target.value)} />
             </label>
             <div className="mobile-action-section">
               <div className="mobile-action-section-title">
                 <SlidersHorizontal size={16} />
-                <span>フィルター</span>
+                <span>絞り込み</span>
               </div>
               <div className="filter-field">
                 <span>メンバー</span>
@@ -1625,12 +1667,12 @@ function TopBar({
                       checked={statusFilters.includes("unread")}
                       onChange={() => onStatusFiltersChange(toggleListValue(statusFilters, "unread"))}
                     />
-                    <span>未確認タスク</span>
+                    <span>未確認の予定</span>
                   </label>
                 </div>
               </div>}
               <div className="filter-field">
-                <span>タグ</span>
+                <span>分類</span>
                 <div className="filter-check-list">
                   {tags.map((tag) => (
                     <label className="filter-check-item" key={tag.id}>
@@ -1665,8 +1707,8 @@ function TopBar({
                     onCreateNew();
                   }}
                 >
-                  <Plus size={16} />
-                  新規作成
+                  <Plus size={20} />
+                  予定を追加
                 </button>
               )}
             </div>
@@ -1755,20 +1797,20 @@ async function postApiJsonWithProgress<T>(path: string, body: unknown, onProgres
       }
     };
 
-    request.onerror = () => reject(new Error(`APIに接続できません: ${apiBaseUrl}`));
+    request.onerror = () => reject(new Error(connectionMessage));
     request.onload = () => {
       let responsePayload: { error?: string } | T;
       try {
         responsePayload = JSON.parse(request.responseText || "{}") as { error?: string } | T;
       } catch {
-        reject(new Error("API response parse error"));
+        reject(new Error(requestMessage(null)));
         return;
       }
 
       if (request.status < 200 || request.status >= 300) {
         const errorMessage = typeof responsePayload === "object" && responsePayload && "error" in responsePayload
-          ? String(responsePayload.error ?? "API error")
-          : "API error";
+          ? requestMessage(responsePayload.error)
+          : requestMessage(null);
         reject(new Error(errorMessage));
         return;
       }
@@ -1819,13 +1861,13 @@ async function requestApiJson<T>(path: string, init: RequestInit): Promise<T> {
   try {
     response = await fetch(`${apiBaseUrl}${path}`, { ...init, headers });
   } catch {
-    throw new Error(`APIに接続できません: ${apiBaseUrl}`);
+    throw new Error(connectionMessage);
   }
 
-  const payload = await response.json();
+  const payload = await response.json().catch(() => { throw new Error(requestMessage(null)); });
 
   if (!response.ok) {
-    throw new Error(payload.error ?? "API error");
+    throw new Error(requestMessage(payload?.error));
   }
 
   return payload as T;
@@ -1965,7 +2007,7 @@ function NotificationPanel({
   return (
     <aside className="notification-panel">
       <h2>通知</h2>
-      <p>{unreadSchedules.length}件の未確認変更があります</p>
+      <p>{unreadSchedules.length}件の変更をまだ確認していません</p>
       {unreadSchedules.length === 0 ? (
         <div className="empty-state">通知はありません</div>
       ) : (
@@ -1981,7 +2023,7 @@ function NotificationPanel({
         ))
       )}
       <button className="text-button notification-confirmed-toggle" onClick={() => setConfirmedOpen((value) => !value)}>
-        確認済みリスト {confirmedOpen ? "閉じる" : "開く"} ({confirmedSchedules.length})
+        確認した予定の一覧を{confirmedOpen ? "閉じる" : "開く"} ({confirmedSchedules.length})
       </button>
       {confirmedOpen && (
         <div className="notification-confirmed-list">
@@ -2030,15 +2072,15 @@ function SearchResultPanel({
           <span>{sortedSchedules.length}件</span>
         </div>
         <select className="search-sort-select" value={sort} onChange={(event) => onSortChange(event.target.value as SearchSort)}>
-          <option value="dateAsc">日時昇順</option>
-          <option value="dateDesc">日時降順</option>
-          <option value="updatedDesc">更新順</option>
+          <option value="dateAsc">日時が早い順</option>
+          <option value="dateDesc">日時が遅い順</option>
+          <option value="updatedDesc">最近更新した順</option>
           <option value="siteName">現場名順</option>
         </select>
-        <button className="text-button" onClick={onClear}>クリア</button>
+        <button className="text-button" onClick={onClear}>検索を解除</button>
       </div>
       {sortedSchedules.length === 0 ? (
-        <div className="empty-state compact">該当するタスクはありません</div>
+        <div className="empty-state compact">該当する予定はありません</div>
       ) : (
         <div className="search-result-list">
           {sortedSchedules.map((schedule) => (
@@ -2069,7 +2111,7 @@ function TagContextMenu({
 }) {
   return (
     <>
-      <button className="context-menu-backdrop" aria-label="タグメニューを閉じる" onClick={onClose} />
+      <button className="context-menu-backdrop" aria-label="分類メニューを閉じる" onClick={onClose} />
       <div className="tag-context-menu" style={{ left: x, top: y }}>
         <div className="tag-context-title">
           <span className="tag-preview-dot" style={{ background: tag.color }} />
@@ -2122,7 +2164,7 @@ function CalendarCapturePanel({
   hasBaseline: boolean;
   includeComparison: boolean;
   onIncludeComparisonChange: (value: boolean) => void;
-  previewData: CalendarPreviewData | null;
+  previewData: CapturePreviewData | null;
   previewStatus: "loading" | "ready" | "error" | "empty";
   previewError?: string;
   previewMembers: AuthUser[];
@@ -2136,44 +2178,44 @@ function CalendarCapturePanel({
   onClose: () => void;
 }) {
   const selectedCount = target === "members" ? selectedMemberIds.length : memberCount;
-  const outputFormatLabel = format === "xlsx" ? "Excel" : target === "members" && selectedCount > 1 ? "ZIP" : "PNG";
+  const saveLabel = format === "xlsx" ? "Excelを保存" : target === "members" && selectedCount > 1 ? "まとめて保存" : "画像を保存";
   const monthLabel = `${anchorDate.getFullYear()}年${anchorDate.getMonth() + 1}月`;
 
   return (
     <>
-      <button className="capture-panel-overlay" aria-label="画像出力を閉じる" disabled={loading} onClick={onClose} />
-      <aside className="capture-panel" role="dialog" aria-modal="true" aria-label="画像・Excel出力">
+      <button className="capture-panel-overlay" aria-label="保存画面を閉じる" disabled={loading} onClick={onClose} />
+      <aside className="capture-panel" role="dialog" aria-modal="true" aria-label="画像・Excelで保存">
         <div className="drawer-header">
-          <h2>画像出力</h2>
-          <button className="icon-button" aria-label="出力画面を閉じる" disabled={loading} onClick={onClose}>×</button>
+          <h2>画像・Excelで保存</h2>
+          <button className="icon-button" aria-label="保存画面を閉じる" disabled={loading} onClick={onClose}>×</button>
         </div>
         <div className="capture-panel-body">
           <div className="capture-preview-box">
             <CalendarExportPreview data={previewData} status={previewStatus} error={previewError} members={previewMembers} memberId={previewMemberId} disabled={loading} onMemberChange={onPreviewMemberChange} onRetry={onPreviewRetry} />
           </div>
-          <div className="capture-options" aria-label="画像出力設定">
-            {hasBaseline && <label className="comparison-toggle"><input type="checkbox" checked={includeComparison} disabled={loading} onChange={(event) => onIncludeComparisonChange(event.target.checked)} />差分を色分けして出力</label>}
+          <div className="capture-options" aria-label="保存の設定">
+            {hasBaseline && <label className="comparison-toggle"><input type="checkbox" checked={includeComparison} disabled={loading} onChange={(event) => onIncludeComparisonChange(event.target.checked)} />変更点を色分けして保存</label>}
             <div className="capture-option-grid">
               <label className="field">
-                <span>形式</span>
-                <select aria-label="出力形式" value={format} disabled={loading} onChange={(event) => onFormatChange(event.target.value as CaptureFormat)}>
-                  <option value="png">PNG（画像）</option>
-                  <option value="xlsx">Excel（.xlsx）</option>
+                <span>保存形式</span>
+                <select aria-label="保存形式" value={format} disabled={loading} onChange={(event) => onFormatChange(event.target.value as CaptureFormat)}>
+                  <option value="png">画像（PNG）</option>
+                  <option value="xlsx">Excel（表）</option>
                 </select>
               </label>
               <label className="field">
-                <span>{format === "xlsx" ? "対象月" : "出力サイズ"}</span>
-                {format === "xlsx" ? <input aria-label="Excelの対象月" value={monthLabel} readOnly /> : <select value="fhd" disabled><option value="fhd">FHD 1920×1080</option></select>}
+                <span>{format === "xlsx" ? "対象月" : "画像の大きさ"}</span>
+                {format === "xlsx" ? <input aria-label="Excelの対象月" value={monthLabel} readOnly /> : <select value="fhd" disabled><option value="fhd">横1920 × 縦1080</option></select>}
               </label>
               <label className="field">
-                <span>出力対象</span>
-                <select aria-label="出力対象" value={target} disabled={loading} onChange={(event) => onTargetChange(event.target.value as CaptureTarget)}>
+                <span>保存する範囲</span>
+                <select aria-label="保存する範囲" value={target} disabled={loading} onChange={(event) => onTargetChange(event.target.value as CaptureTarget)}>
                   <option value="current">{format === "xlsx" ? "現在の絞り込み" : "現在の表示"}</option>
-                  {role === "Admin" && <option value="members">{format === "xlsx" ? "メンバーを選択" : "各メンバーごと"}</option>}
+                  {role === "Admin" && <option value="members">{format === "xlsx" ? "メンバーを選択" : "メンバーごと"}</option>}
                 </select>
               </label>
               <label className="field">
-                <span>対象表示</span>
+                <span>表示の単位</span>
                 <select value={format === "xlsx" ? "month" : viewMode} disabled>
                   <option value="month">月表示</option>
                   <option value="week">週表示</option>
@@ -2190,7 +2232,7 @@ function CalendarCapturePanel({
             {target === "members" && (
               <div className="capture-member-select">
                 <div className="capture-member-select-head">
-                  <strong>{format === "xlsx" ? "出力メンバー" : "メンバー別出力"}</strong>
+                  <strong>{format === "xlsx" ? "保存するメンバー" : "メンバーごとに保存"}</strong>
                   <button type="button" className="text-button" disabled={loading} onClick={() => onSelectedMembersChange(members.map((member) => member.id))}>全員</button>
                 </div>
                 <div className="capture-member-list">
@@ -2208,18 +2250,32 @@ function CalendarCapturePanel({
                 </div>
                 <p className="capture-panel-note">
                   {format === "xlsx" ? `${selectedCount}人 / Excel 1ファイル / 3シート` : selectedCount > 1
-                    ? `${selectedCount}人分のPNGをZIPにまとめて保存します。`
-                    : `${selectedCount}人分のPNGを保存します。`}
+                    ? `${selectedCount}人分の画像を1つのファイル（ZIP）にまとめます。`
+                    : `${selectedCount}人分の画像を保存します。`}
                 </p>
               </div>
             )}
           </div>
         </div>
         <div className="capture-panel-actions">
+            {isDesktopApp && <QuickShare key={[target,format,previewMemberId,selectedMemberIds.join(","),includeComparison].join(":")}
+              members={target === "members" ? members.filter(m => selectedMemberIds.includes(m.id)) : members}
+              individualImages={target === "members" && format === "png" && selectedCount > 1}
+              scope={target === "current" ? "確認画面に表示中の予定全体" : format === "png" ? "選んだ人の画像" : "選んだ" + selectedCount + "人分をまとめたExcel"}
+              period={getCalendarExportBaseName(format === "xlsx" ? "month" : viewMode, anchorDate)}
+              disabled={loading || previewStatus !== "ready"}
+              prepare={async () => {
+                if (!previewData || !window.calendarDesktop) throw new Error();
+                const bytes = previewData.format === "png"
+                  ? Uint8Array.from(atob(dataUrlToBase64(previewData.dataUrl)), c => c.charCodeAt(0))
+                  : new Uint8Array(await previewData.workbook.xlsx.writeBuffer());
+                await window.calendarDesktop.prepareShare({format: previewData.format, bytes, period: getCalendarExportBaseName(format === "xlsx" ? "month" : viewMode, anchorDate)});
+              }}
+            />}
           <button className="secondary-button" disabled={loading} onClick={onClose}>閉じる</button>
           <button className="primary-button" disabled={loading || previewStatus !== "ready" || (target === "members" && selectedCount === 0)} onClick={onDownload}>
             <Download size={16} />
-            {loading ? format === "xlsx" ? "Excelを作成中" : "画像を作成中" : `${outputFormatLabel}を保存`}
+            {loading ? format === "xlsx" ? "Excelを作成中" : "画像を作成中" : saveLabel}
           </button>
         </div>
       </aside>
@@ -2263,6 +2319,64 @@ function normalizeTaskCellPriority(value: unknown) {
   ];
 }
 
+function SettingHelp({ label, children }: { label: string; children: string }) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLSpanElement>(null);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const tip = root.current?.querySelector<HTMLElement>('[role="tooltip"]');
+    if (!tip) return;
+    const place = () => {
+      const anchor = tip.offsetParent?.getBoundingClientRect();
+      if (anchor) tip.classList.toggle("below", anchor.top < tip.offsetHeight + 8);
+    };
+    place();
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    return () => {
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    function dismiss(event: PointerEvent) {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
+
+  return (
+    <span ref={root} className="setting-help"
+      onPointerEnter={(event) => { if (event.pointerType === "mouse") setOpen(true); }}
+      onPointerLeave={(event) => { if (event.pointerType === "mouse") setOpen(false); }}>
+      <button type="button" aria-label={label + "の説明"} aria-describedby={id}
+        onFocus={(event) => { if (event.target.matches(":focus-visible")) setOpen(true); }}
+        onBlur={() => setOpen(false)}
+        onClick={(event) => {
+          const mouse = event.nativeEvent instanceof PointerEvent && event.nativeEvent.pointerType === "mouse";
+          setOpen(mouse || !open);
+        }}>
+        <span aria-hidden="true">?</span>
+      </button>
+      <span id={id} role="tooltip" hidden={!open}>{children}</span>
+    </span>
+  );
+}
+
+const guideKey = "calender-guide-version";
+
 function SettingDrawer({
   open,
   tags,
@@ -2294,6 +2408,28 @@ function SettingDrawer({
   onClearLocalCache: () => void;
   onClose: () => void;
 }) {
+  const [scale, setScale] = useState(() => {
+    const saved = Number(localStorage.getItem("calendar-scale"));
+    return saved >= 70 && saved <= 150 && saved % 10 === 0 ? saved : 100;
+  });
+  useLayoutEffect(() => {
+    if (window.calendarDesktop) window.calendarDesktop.setScale(scale);
+    else {
+      const root = document.documentElement;
+      root.style.setProperty("--ui-scale", String(scale / 100));
+      root.style.zoom = String(scale / 100);
+    }
+    localStorage.setItem("calendar-scale", String(scale));
+  }, [scale]);
+  const [seenVersion, setSeenVersion] = useState(() => localStorage.getItem(guideKey));
+  const [showGuide, setShowGuide] = useState(seenVersion !== version);
+
+  function closeGuide() {
+    setShowGuide(false);
+    setSeenVersion(version);
+    localStorage.setItem(guideKey, version);
+  }
+
   const [draggedPriorityIndex, setDraggedPriorityIndex] = useState<number | null>(null);
 
   function movePriorityItem(fromIndex: number, toIndex: number) {
@@ -2306,22 +2442,34 @@ function SettingDrawer({
 
   return (
     <>
-      {open && <button className="drawer-overlay" aria-label="設定を閉じる" onClick={onClose} />}
-      <aside className={`setting-drawer ${open ? "open" : ""}`}>
+      {showGuide && <WelcomeGuide version={version} updated={!!seenVersion && seenVersion !== version} onClose={closeGuide} />}
+      {open && <button className="drawer-overlay" aria-label="設定パネルの外側" tabIndex={-1} onClick={onClose} />}
+      <aside className={`setting-drawer ${open ? "open" : ""}`} inert={!open}>
         <div className="drawer-header">
           <h2>設定</h2>
-          <button className="icon-button" onClick={onClose}>×</button>
+          <button className="icon-button" aria-label="設定を閉じる" onClick={onClose}>×</button>
         </div>
+        <div className="scale-buttons" role="group" aria-label="表示倍率">
+          <strong>表示倍率</strong>
+          <button className="icon-button" aria-label="縮小" disabled={scale <= 70} onClick={() => setScale(scale - 10)}>−</button>
+          <button className="secondary-button" aria-label="100%に戻す" title="100%に戻す" onClick={() => setScale(100)}>{scale}%</button>
+          <button className="icon-button" aria-label="拡大" disabled={scale >= 150} onClick={() => setScale(scale + 10)}>＋</button>
+        </div>
+        <button className="secondary-button full-width-button guide-replay" onClick={() => setShowGuide(true)}>
+          新機能と使い方を見る
+        </button>
         <button className="secondary-button full-width-button" disabled={captureLoading} onClick={onOpenCapturePanel}>
           <Download size={16} />
-          画像出力を開く
+          画像・Excelで保存
         </button>
         <div className="field">
-          <div className="field-label-row">
-            <span>TaskCell表示優先順位</span>
+          <div className="field-label-row help-anchor">
+            <span className="help-label">予定に表示する項目
+              <SettingHelp label="予定に表示する項目">上にある項目から優先して表示します。項目を押したまま上下に動かすと、順番を変えられます。</SettingHelp>
+            </span>
             <button className="secondary-button compact-reset-button" type="button" onClick={onTaskCellPriorityReset}>
               <RotateCcw size={14} />
-              リセット
+              元の順に戻す
             </button>
           </div>
           <div className="priority-sort-list">
@@ -2355,10 +2503,10 @@ function SettingDrawer({
         </div>
         <div className="settings-section">
           <div className="settings-section-head">
-            <h3>タグ</h3>
+            <h3>予定の色分け</h3>
             <button className="secondary-button" onClick={onAddTag}>
-              <Plus size={16} />
-              タグを追加
+              <Plus size={20} />
+              分類を追加
             </button>
           </div>
           {tags.map((tag) => (
@@ -2379,7 +2527,7 @@ function SettingDrawer({
               />
               <input
                 value={tag.name}
-                aria-label="タグ名"
+                aria-label="分類名"
                 onChange={(event) => onUpdateTag(tag.id, { name: event.target.value })}
               />
             </div>
@@ -2387,11 +2535,11 @@ function SettingDrawer({
         </div>
         <div className="settings-section">
           <div className="settings-section-head">
-            <h3>ゴミ箱</h3>
+            <h3>ごみ箱</h3>
             <span className="settings-count-label">{trashSchedules.length}件</span>
           </div>
           {trashSchedules.length === 0 ? (
-            <div className="empty-state compact">ゴミ箱は空です</div>
+            <div className="empty-state compact">ごみ箱は空です</div>
           ) : (
             <div className="settings-trash-list">
               {trashSchedules.map((schedule) => (
@@ -2401,37 +2549,34 @@ function SettingDrawer({
                     <strong>{schedule.siteName}</strong>
                     <small>{schedule.members.join("、") || "メンバー未指定"}</small>
                   </div>
-                  <button className="secondary-button" onClick={() => onRestoreSchedule(schedule)}>復元</button>
+                  <button className="secondary-button" onClick={() => onRestoreSchedule(schedule)}>元に戻す</button>
                 </div>
               ))}
             </div>
           )}
         </div>
-        <button className="secondary-button full-width-button settings-feedback-button" onClick={openFeedbackMail}>
-          <MessageSquare size={16} />
-          フィードバック
-        </button>
-        {!isDesktopApp && <button className="secondary-button full-width-button settings-cache-button" onClick={onClearLocalCache}>
-          ローカルキャッシュ削除
-        </button>}
+        <a
+          className="secondary-button full-width-button settings-feedback-button"
+          href="https://docs.google.com/forms/d/e/1FAIpQLSev-5o-KVLQozWM4YsMc2xovEIXbj5O4W8vWqHUKA2MKoMV4w/viewform"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="ご意見・不具合の報告（Googleフォームを別画面で開く）"
+        >
+          <MessageSquare size={16} aria-hidden="true" />
+          ご意見・不具合の報告
+          <ExternalLink size={15} aria-hidden="true" />
+        </a>
+        {!isDesktopApp && <div className="settings-section">
+          <h3 className="help-label help-anchor">キャッシュ
+              <SettingHelp label="キャッシュ">インターネットにつながらないときも予定を見られるように、予定やごみ箱の中身、分類をこの端末に一時保存しています。削除すると、次に接続するまで予定を見られません。</SettingHelp>
+            </h3>
+          <button className="secondary-button full-width-button settings-cache-button" onClick={onClearLocalCache}>
+            キャッシュを削除
+          </button>
+        </div>}
       </aside>
     </>
   );
-}
-
-function openFeedbackMail() {
-  const subject = encodeURIComponent("Calendar フィードバック");
-  const body = encodeURIComponent([
-    "内容:",
-    "",
-    "",
-    "発生日時:",
-    new Date().toLocaleString("ja-JP"),
-    "",
-    "画面:",
-    window.location.href,
-  ].join("\n"));
-  window.location.href = `mailto:?subject=${subject}&body=${body}`;
 }
 
 function filterSchedulesByUi(
@@ -2495,7 +2640,8 @@ function getDefaultScheduleTimeRange(date: Date) {
 
   return {
     startTime: minutesToTime(startMinutes),
-    endTime: minutesToTime(endMinutes),
+    endTime: minutesToTime(endMinutes % 1440),
+    endDayOffset: Math.floor(endMinutes / 1440),
   };
 }
 

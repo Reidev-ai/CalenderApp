@@ -29,13 +29,13 @@ export function CalendarExportPreview({ data, status, error, members, memberId, 
   const sheet = data?.format === "xlsx" ? data.sheets[sheetIndex] ?? data.sheets[0] : null;
   const scale = sheet ? zoom === "fit" ? Math.min(1, Math.max(0.1, (viewportWidth - 24) / sheet.width)) : Number(zoom) : 1;
 
-  return <section className="export-preview" aria-label="出力プレビュー" aria-busy={status === "loading"}>
+  return <section className="export-preview" aria-label="保存前の確認" aria-busy={status === "loading"}>
     <div className="export-preview-toolbar">
-      <strong>プレビュー</strong>
-      {members.length > 0 && <select aria-label="画像プレビューのメンバー" value={memberId} disabled={disabled} onChange={(event) => onMemberChange(event.target.value)}>
+      <strong>保存前の確認</strong>
+      {members.length > 0 && <select aria-label="見本に表示するメンバー" value={memberId} disabled={disabled} onChange={(event) => onMemberChange(event.target.value)}>
         {members.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
       </select>}
-      {sheet && <select aria-label="プレビューの倍率" value={zoom} onChange={(event) => setZoom(event.target.value)}>
+      {sheet && <select aria-label="見本の表示倍率" value={zoom} onChange={(event) => setZoom(event.target.value)}>
         <option value="fit">幅に合わせる</option>
         {[0.5, 0.75, 1, 1.25, 1.5, 2].map((value) => <option key={value} value={value}>{value * 100}%</option>)}
       </select>}
@@ -44,12 +44,12 @@ export function CalendarExportPreview({ data, status, error, members, memberId, 
       {data.sheets.map((item, index) => <button key={item.name} type="button" role="tab" aria-selected={sheetIndex === index} aria-controls="export-sheet-panel" id={`export-sheet-tab-${index}`} onClick={() => setSheetIndex(index)}>{item.name}</button>)}
     </div>}
     <div className={`export-preview-viewport ${data?.format === "png" ? "is-image" : ""}`} ref={viewportRef}>
-      {status === "loading" && <div className="export-preview-message" role="status"><LoaderCircle className="desktop-update-spinner" size={24} /><span>プレビューを作成中</span></div>}
+      {status === "loading" && <div className="export-preview-message" role="status"><LoaderCircle className="desktop-update-spinner" size={24} /><span>見本を作成中</span></div>}
       {status === "empty" && <div className="export-preview-message" role="status"><ImageOff size={24} /><span>メンバーを選択してください</span></div>}
-      {status === "error" && <div className="export-preview-message" role="alert"><ImageOff size={24} /><span>{error ?? "プレビューを作成できませんでした"}</span><button className="icon-button" title="プレビューを再作成" aria-label="プレビューを再作成" onClick={onRetry}><RotateCcw size={18} /></button></div>}
-      {status === "ready" && data?.format === "png" && <img className="export-preview-image" src={data.dataUrl} alt="カレンダー出力プレビュー" />}
+      {status === "error" && <div className="export-preview-message" role="alert"><ImageOff size={24} /><span>{error ?? "見本を作成できませんでした"}</span><button className="icon-button" title="見本をもう一度作る" aria-label="見本をもう一度作る" onClick={onRetry}><RotateCcw size={18} /></button></div>}
+      {status === "ready" && data?.format === "png" && <img className="export-preview-image" src={data.dataUrl} alt="保存するカレンダーの見本" />}
       {status === "ready" && sheet && <div id="export-sheet-panel" role="tabpanel" aria-labelledby={`export-sheet-tab-${sheetIndex}`} className="export-sheet-panel" style={{ width: sheet.width * scale, height: sheet.height * scale }}>
-        <table className="export-sheet-table" aria-label={`${sheet.name}の出力内容`} style={{ width: sheet.width, height: sheet.height, transform: `scale(${scale})` }}>
+        <table className="export-sheet-table" aria-label={`${sheet.name}の保存内容`} style={{ width: sheet.width, height: sheet.height, transform: `scale(${scale})` }}>
           <colgroup>{sheet.columnWidths.map((width, index) => <col key={index} style={{ width }} />)}</colgroup>
           <tbody>{sheet.rows.map((row) => <tr key={row.number} style={{ height: row.height }}>{row.cells.map((cell) => <td key={cell.address} data-cell={cell.address} colSpan={cell.colSpan} rowSpan={cell.rowSpan} style={cell.style}>{cell.text}</td>)}</tr>)}</tbody>
         </table>

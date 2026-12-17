@@ -52,6 +52,7 @@ export function AdminSidebarContent({
 
     return (
       <ScheduleEditor
+        key={selectedSchedule.id}
         schedule={selectedSchedule}
         currentUserId={currentUserId}
         currentUserName={currentUserName}
@@ -75,7 +76,7 @@ export function AdminSidebarContent({
     );
   }
 
-  if (!selectedSchedule) return <div className="empty-state">タスクを選択してください</div>;
+  if (!selectedSchedule) return <div className="empty-state">予定を選択してください</div>;
 
   return <ScheduleDetail schedule={selectedSchedule} role="Admin" currentUserId={currentUserId} currentUserName={currentUserName} onMarkAsRead={onMarkAsRead} />;
 }
@@ -85,7 +86,7 @@ function EmptyEditorState({ onDirtyChange }: { onDirtyChange: (isDirty: boolean)
     onDirtyChange(false);
   }, [onDirtyChange]);
 
-  return <div className="empty-state">タスクを選択してください</div>;
+  return <div className="empty-state">予定を選択してください</div>;
 }
 
 type MemoImageUploadItem = {
@@ -307,7 +308,10 @@ function ScheduleEditor({
       </div>
       <div className="field-row">
         <TimeField label="開始予定時間" value={draft.startTime} disabled={!canEdit} onChange={(value) => updateDateTimeDraft("startTime", value)} />
-        <TimeField label="終了予定時間" value={draft.endTime} disabled={!canEdit} onChange={(value) => updateDateTimeDraft("endTime", value)} />
+        <TimeField label="終了予定時間" value={draft.endTime} disabled={!canEdit} endDate={draft.endDate ?? draft.date}
+          onChange={(endTime, endDate) => setDraft(current => normalizeDraftDateTime({
+            ...current, endTime, endDate: endDate ?? current.endDate ?? current.date,
+          }))} />
       </div>
       <div className="field member-field">
         <span className="field-label-row">
@@ -401,13 +405,13 @@ function ScheduleEditor({
       <AddressField value={draft.address} candidates={addressCandidates} disabled={!canEdit} onChange={(value) => updateDraft("address", value)} />
       <div className="field">
         <span className="field-label-row">
-          タグ
+          分類
           <button type="button" className="inline-add-button" disabled={!canEdit} onClick={onAddTag}>
             <Plus size={14} />
             追加
           </button>
         </span>
-        <div className="tag-multi-select" aria-label="タグ選択">
+        <div className="tag-multi-select" aria-label="分類選択">
           {tags.map((tag) => {
             const selected = getScheduleTagColors(draft).includes(tag.color);
 
@@ -432,7 +436,7 @@ function ScheduleEditor({
                   className="tag-inline-name-input"
                   value={tag.name}
                   disabled={!canEdit}
-                  aria-label={`${tag.name}のタグ名`}
+                  aria-label={`${tag.name}の分類名`}
                   onChange={(event) => onUpdateTag(tag.id, { name: event.target.value })}
                 />
               </div>
@@ -760,13 +764,13 @@ function DateField({ label, value, disabled, onChange }: { label: string; value:
   );
 }
 
-function TimeField({ label, value, disabled, onChange }: { label: string; value: string; disabled?: boolean; onChange: (value: string) => void }) {
+function TimeField({ label, value, endDate, disabled, onChange }: { label: string; value: string; endDate?: string; disabled?: boolean; onChange: (value: string, date?: string) => void }) {
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const keyboardInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedPart, setSelectedPart] = useState<"hour" | "minute">("hour");
   const [editing, setEditing] = useState(false);
   const [digitBuffer, setDigitBuffer] = useState("");
-  const cancelValueRef = useRef(value);
+  const cancelValueRef = useRef({ value, endDate });
   const { hour, minute } = parseTime(value);
 
   function updatePart(part: "hour" | "minute", nextValue: number) {
@@ -777,7 +781,7 @@ function TimeField({ label, value, disabled, onChange }: { label: string; value:
 
   function startEditing(part: "hour" | "minute") {
     if (disabled) return;
-    cancelValueRef.current = value;
+    cancelValueRef.current = { value, endDate };
     setEditing(true);
     setSelectedPart(part);
     setDigitBuffer("");
@@ -789,7 +793,7 @@ function TimeField({ label, value, disabled, onChange }: { label: string; value:
   }
 
   function cancelEditing() {
-    onChange(cancelValueRef.current);
+    onChange(cancelValueRef.current.value, cancelValueRef.current.endDate);
     finishEditing();
   }
 
@@ -866,6 +870,16 @@ function TimeField({ label, value, disabled, onChange }: { label: string; value:
     if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       event.preventDefault();
       const delta = event.key === "ArrowUp" ? 1 : -1;
+      if (endDate) {
+        const total = hour * 60 + minute + delta * (selectedPart === "hour" ? 60 : 1);
+        const date = new Date(endDate + "T00:00:00Z");
+        date.setUTCMinutes(total);
+        if (date.getUTCFullYear() >= 1900 && date.getUTCFullYear() <= 2099) {
+          onChange(formatTime(date.getUTCHours(), date.getUTCMinutes()), date.toISOString().slice(0, 10));
+        }
+        setDigitBuffer("");
+        return;
+      }
       const currentValue = selectedPart === "hour" ? hour : minute;
       const maxValue = selectedPart === "hour" ? 23 : 59;
       updatePart(selectedPart, wrap(currentValue + delta, maxValue));

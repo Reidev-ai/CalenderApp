@@ -1,3 +1,5 @@
+import { cleanShareFiles, prepareShare, type ShareFile } from "./share.js";
+import { existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { appendFile, rename, stat } from "node:fs/promises";
@@ -42,7 +44,7 @@ async function createMainWindow() {
   }
   mainWindow.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   await mainWindow.loadURL(rendererUrl);
-  mainWindow.setTitle("Calender - シフト管理");
+  mainWindow.setTitle("作業カレンダー（DADS版）");
 }
 
 function getRendererUrl() {
@@ -76,9 +78,9 @@ else {
     try {
       const wasmPath = app.isPackaged ? join(process.resourcesPath, "sql-wasm.wasm") : join(app.getAppPath(), "node_modules/sql.js/dist/sql-wasm.wasm");
       store = await LocalCalendar.open(app.getPath("userData"), wasmPath);
-      const updater = app.isPackaged && process.platform === "win32" ? electronUpdater.autoUpdater : null;
+      const updater = app.isPackaged && process.platform === "win32" && existsSync(join(process.resourcesPath, "app-update.yml")) ? electronUpdater.autoUpdater : null;
       if (updater) updater.logger = null;
-      updates = new UpdateManager(updater, app.getVersion(), broadcastUpdate, () => store.backupBeforeUpdate());
+      updates = new UpdateManager(updater, app.getVersion(), broadcastUpdate, async () => { await store.backupBeforeUpdate(); });
       ipcMain.handle("updates:status", (event) => {
         if (!isTrustedRenderer(event)) throw new Error("許可されていない操作です");
         return updates.getStatus();
@@ -88,6 +90,10 @@ else {
         if (action === "download") return updates.download();
         if (action === "install") return updates.install();
         throw new Error("許可されていない操作です");
+      });
+      ipcMain.handle("calendar:prepare-share", async (event, file: ShareFile) => {
+        if (!isTrustedRenderer(event) || shuttingDown) throw new Error("許可されていない操作です");
+        await prepareShare(file);
       });
       ipcMain.handle("calendar:request", async (event, request: DesktopRequest): Promise<DesktopResponse> => {
         if (!isTrustedRenderer(event) || shuttingDown || updates.getStatus().phase === "installing") {
@@ -114,6 +120,6 @@ else {
     event.preventDefault();
     shuttingDown = true;
     if (updateTimer) clearInterval(updateTimer);
-    void store.close().finally(() => app.quit());
+    void Promise.all([store.close(), cleanShareFiles()]).finally(() => app.quit());
   });
 }

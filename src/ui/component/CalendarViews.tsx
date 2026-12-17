@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import type { LaidOutSchedule, Schedule, TaskCellPriorityItem, UserRole } from "../../types";
 import { formatDateLabel, formatMonthTitle, minutesToTime, toDateKey } from "../../utils/time";
 import { layoutSchedulesForDay } from "../../utils/layoutSchedules";
@@ -9,25 +9,21 @@ const weekDays = ["日", "月", "火", "水", "木", "金", "土"];
 const monthGridColumnCount = weekDays.length;
 const timeMarks = [0, 360, 720, 1080, 1440];
 const minTaskCellWidth = 44;
-const monthGridRowCount = 6;
 const compactLayoutBreakpoint = 720;
-const compactCalendarZoom = 0.8;
 const monthLayoutMetrics = {
   default: {
-    dayVerticalPadding: 16,
-    dayHeadHeight: 26,
-    dayGap: 6,
-    taskChipHeight: 26,
+    dayVerticalPadding: 11,
+    dayHeadHeight: 30,
+    dayGap: 4,
+    taskChipHeight: 30,
     taskGap: 5,
-    hiddenCountHeight: 24,
   },
   compact: {
-    dayVerticalPadding: 6,
-    dayHeadHeight: 18 * compactCalendarZoom,
+    dayVerticalPadding: 7,
+    dayHeadHeight: 24,
     dayGap: 3,
-    taskChipHeight: 18 * compactCalendarZoom,
+    taskChipHeight: 24,
     taskGap: 3,
-    hiddenCountHeight: 18 * compactCalendarZoom,
   },
 };
 
@@ -35,13 +31,14 @@ type CalendarMonthDesktopProps = {
   comparison?: CalendarComparison;
   anchorDate: Date;
   monthDates: Date[];
+  showTimeRange?: boolean;
   schedules: Schedule[];
   role: UserRole;
   currentUserId: string;
   currentUserName: string;
   taskCellPriority: TaskCellPriorityItem[];
   selectedDateKey: string | null;
-  titleAction?: ReactNode;
+  hideTitle?: boolean;
   onSelectDate: (dateKey: string, hiddenSchedules: Schedule[]) => void;
   onSelectSchedule: (schedule: Schedule) => void;
   onOpenHiddenList: (schedules: Schedule[]) => void;
@@ -52,13 +49,14 @@ export function CalendarMonthDesktop({
   comparison,
   anchorDate,
   monthDates,
+  showTimeRange = false,
   schedules,
   role,
   currentUserId,
   currentUserName,
   taskCellPriority,
   selectedDateKey,
-  titleAction,
+  hideTitle,
   onSelectDate,
   onSelectSchedule,
   onOpenHiddenList,
@@ -68,6 +66,7 @@ export function CalendarMonthDesktop({
   const gridHeight = useElementHeight(gridRef);
   const windowWidth = useWindowWidth();
   const monthMetrics = windowWidth <= compactLayoutBreakpoint ? monthLayoutMetrics.compact : monthLayoutMetrics.default;
+  const monthGridRowCount = monthDates.length / monthGridColumnCount;
   const dayCellHeight = gridHeight > 0 ? gridHeight / monthGridRowCount : 0;
   const todayKey = toDateKey(new Date());
   const anchorMonth = anchorDate.getMonth();
@@ -92,17 +91,13 @@ export function CalendarMonthDesktop({
 
   return (
     <section className="calendar-panel" aria-label="月表示カレンダー">
-      <div className="month-title-row">
-        <h1>{formatMonthTitle(anchorDate)}</h1>
-        <ComparisonLegend comparison={comparison} />
-        {titleAction}
-      </div>
+      <CalendarTitle title={formatMonthTitle(anchorDate)} hideTitle={hideTitle} comparison={comparison} month />
       <div className="month-weekday-header">
         {weekDays.map((day) => (
           <div className="month-weekday-cell" key={day}>{day}</div>
         ))}
       </div>
-      <div className="month-grid" ref={gridRef}>
+      <div className="month-grid" ref={gridRef} style={{ gridTemplateRows: `repeat(${monthGridRowCount}, minmax(0, 1fr))` }}>
         {monthDates.map((date) => {
           const dateKey = toDateKey(date);
           const daySchedules = schedules
@@ -120,8 +115,6 @@ export function CalendarMonthDesktop({
               className={`month-day-cell ${isToday ? "today" : ""} ${isOutsideMonth ? "outside-month" : ""} ${isSelected ? "selected" : ""}`}
               data-date-key={dateKey}
               key={dateKey}
-              role="button"
-              tabIndex={0}
               onClick={() => onSelectDate(dateKey, hiddenSchedules)}
               onDragOver={(event) => {
                 if (onMoveScheduleDate) event.preventDefault();
@@ -133,24 +126,29 @@ export function CalendarMonthDesktop({
                 const schedule = schedules.find((item) => item.id === scheduleId);
                 if (schedule) onMoveScheduleDate(schedule, dateKey);
               }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  onSelectDate(dateKey, hiddenSchedules);
-                }
-              }}
             >
               <div className="month-day-head">
-                <span className="month-date-pill">{date.getDate()}</span>
+                <button
+                  type="button"
+                  className="month-date-pill"
+                  aria-label={`${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`}
+                  aria-current={isToday ? "date" : undefined}
+                  aria-pressed={isSelected}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onSelectDate(dateKey, hiddenSchedules);
+                  }}
+                >{date.getDate()}</button>
                 {hiddenSchedules.length > 0 && (
                   <button
                     className="month-hidden-count"
+                    aria-label={`+${hiddenSchedules.length}件`}
                     onClick={(event) => {
                       event.stopPropagation();
                       onOpenHiddenList(hiddenSchedules);
                     }}
                   >
-                    +{hiddenSchedules.length}件
+                    +{hiddenSchedules.length}<span>件</span>
                   </button>
                 )}
               </div>
@@ -164,6 +162,7 @@ export function CalendarMonthDesktop({
                     currentUserId={currentUserId}
                     currentUserName={currentUserName}
                     priority={taskCellPriority}
+                    showTimeRange={showTimeRange}
                     onSelectSchedule={onSelectSchedule}
                     onMoveScheduleDate={comparison?.marks[schedule.id]?.readonly ? undefined : onMoveScheduleDate}
                     getDropDateKey={resolveMonthDropDateKey}
@@ -185,6 +184,7 @@ function MonthTaskChip({
   currentUserId,
   currentUserName,
   priority,
+  showTimeRange,
   onSelectSchedule,
   onMoveScheduleDate,
   getDropDateKey,
@@ -195,6 +195,7 @@ function MonthTaskChip({
   currentUserId: string;
   currentUserName: string;
   priority: TaskCellPriorityItem[];
+  showTimeRange: boolean;
   onSelectSchedule: (schedule: Schedule) => void;
   onMoveScheduleDate?: (schedule: Schedule, dateKey: string) => void;
   getDropDateKey: (clientX: number, clientY: number) => string | null;
@@ -211,7 +212,7 @@ function MonthTaskChip({
       <ComparisonBadge mark={comparisonMark} />
       {isUnread && <UnreadBadge />}
       {schedule.isPersonal && <PersonalBadge />}
-      {priority.slice(0, 2).map((priorityItem) => renderTaskCellPriorityItem(priorityItem, schedule, " ~ "))}
+      {priority.slice(0, 2).map((priorityItem) => renderTaskCellPriorityItem(priorityItem, schedule, showTimeRange ? " ~ " : null))}
     </>
   );
 
@@ -289,14 +290,16 @@ function MonthTaskChip({
         className={className}
         data-comparison={comparisonMark?.kind}
         data-schedule-id={schedule.id}
-        title={comparisonMark ? `${comparisonMark.label}: ${schedule.siteName}` : undefined}
+        aria-label={`${comparisonMark?.label ?? ""} ${schedule.startTime}–${schedule.endTime} ${schedule.siteName}`}
+        title={comparisonMark ? `${comparisonMark.label}: ${schedule.siteName}` : `${schedule.startTime}–${schedule.endTime} ${schedule.siteName}`}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") event.stopPropagation();
         }}
         style={{
-          borderLeftColor: getPrimaryTagColor(schedule),
+          "--tag-color": getPrimaryTagColor(schedule),
+          borderLeftColor: "var(--tag-color)",
           visibility: dragPreview ? "hidden" : undefined,
-        }}
+        } as CSSProperties}
         onContextMenu={(event) => {
           if (onMoveScheduleDate) event.preventDefault();
         }}
@@ -348,12 +351,13 @@ function MonthTaskChip({
         <button
           className={`${className} drag-preview`}
           style={{
-            borderLeftColor: getPrimaryTagColor(schedule),
+            "--tag-color": getPrimaryTagColor(schedule),
+            borderLeftColor: "var(--tag-color)",
             left: `${dragPreview.x}px`,
             top: `${dragPreview.y}px`,
             width: `${dragPreview.width}px`,
             height: `${dragPreview.height}px`,
-          }}
+          } as CSSProperties}
           tabIndex={-1}
           type="button"
           aria-hidden="true"
@@ -375,13 +379,13 @@ type CalendarWeekDesktopProps = {
   currentUserId: string;
   currentUserName: string;
   taskCellPriority: TaskCellPriorityItem[];
-  titleAction?: ReactNode;
+  hideTitle?: boolean;
   onSelectSchedule: (schedule: Schedule) => void;
   onOpenOverlapList: (schedules: Schedule[]) => void;
   onMoveSchedule: (schedule: Schedule, dateKey: string, startMinutes: number) => void;
 };
 
-export function CalendarWeekDesktop({ comparison, weekDates, schedules, fallbackMaxVisibleColumns, currentMinute, role, currentUserId, currentUserName, taskCellPriority, titleAction, onSelectSchedule, onOpenOverlapList, onMoveSchedule }: CalendarWeekDesktopProps) {
+export function CalendarWeekDesktop({ comparison, weekDates, schedules, fallbackMaxVisibleColumns, currentMinute, role, currentUserId, currentUserName, taskCellPriority, hideTitle, onSelectSchedule, onOpenOverlapList, onMoveSchedule }: CalendarWeekDesktopProps) {
   const gridRef = useRef<HTMLDivElement | null>(null);
   const gridWidth = useElementWidth(gridRef);
   const dayColumnWidth = gridWidth > 0 ? gridWidth / weekDates.length : 0;
@@ -406,7 +410,7 @@ export function CalendarWeekDesktop({ comparison, weekDates, schedules, fallback
     <section className="calendar-panel" aria-label="週表示カレンダー">
       <CalendarTitle
         title={`${weekStart.getFullYear()}年 ${formatDateLabel(weekStart)} - ${formatDateLabel(weekEnd)}`}
-        action={titleAction}
+        hideTitle={hideTitle}
         comparison={comparison}
       />
       <WeekHeader weekDates={weekDates} />
@@ -472,13 +476,13 @@ type CalendarDayDesktopProps = {
   currentUserId: string;
   currentUserName: string;
   taskCellPriority: TaskCellPriorityItem[];
-  titleAction?: ReactNode;
+  hideTitle?: boolean;
   onSelectSchedule: (schedule: Schedule) => void;
   onOpenOverlapList: (schedules: Schedule[]) => void;
   onMoveSchedule: (schedule: Schedule, dateKey: string, startMinutes: number) => void;
 };
 
-export function CalendarDayDesktop({ comparison, date, schedules, fallbackMaxVisibleColumns, currentMinute, role, currentUserId, currentUserName, taskCellPriority, titleAction, onSelectSchedule, onOpenOverlapList, onMoveSchedule }: CalendarDayDesktopProps) {
+export function CalendarDayDesktop({ comparison, date, schedules, fallbackMaxVisibleColumns, currentMinute, role, currentUserId, currentUserName, taskCellPriority, hideTitle, onSelectSchedule, onOpenOverlapList, onMoveSchedule }: CalendarDayDesktopProps) {
   const gridRef = useRef<HTMLDivElement | null>(null);
   const gridWidth = useElementWidth(gridRef);
   const visibleColumnCount = getVisibleStackCount(gridWidth, fallbackMaxVisibleColumns);
@@ -497,7 +501,7 @@ export function CalendarDayDesktop({ comparison, date, schedules, fallbackMaxVis
 
   return (
     <section className="calendar-panel" aria-label="日表示カレンダー">
-      <CalendarTitle title={`${date.getFullYear()}年 ${formatDateLabel(date)}`} action={titleAction} comparison={comparison} />
+      <CalendarTitle title={`${date.getFullYear()}年 ${formatDateLabel(date)}`} hideTitle={hideTitle} comparison={comparison} />
       <WeekHeader weekDates={[date]} className="day-header" />
       <div className="week-scroll-area day-view-area">
         <TimeAxis currentMinute={currentMinute} />
@@ -542,12 +546,12 @@ export function CalendarDayDesktop({ comparison, date, schedules, fallbackMaxVis
   );
 }
 
-function CalendarTitle({ title, action, comparison }: { title: string; action?: ReactNode; comparison?: CalendarComparison }) {
+function CalendarTitle({ title, hideTitle, comparison, month }: { title: string; hideTitle?: boolean; comparison?: CalendarComparison; month?: boolean }) {
+  if (hideTitle) return <ComparisonLegend comparison={comparison} />;
   return (
-    <div className="calendar-title-row">
+    <div className={month ? "month-title-row" : "calendar-title-row"}>
       <h1>{title}</h1>
       <ComparisonLegend comparison={comparison} />
-      {action}
     </div>
   );
 }
@@ -628,7 +632,7 @@ function TaskCell({
     const node = cellRef.current;
     if (!node) return;
 
-    const updateWidth = () => setCellWidth(node.getBoundingClientRect().width);
+    const updateWidth = () => setCellWidth(node.offsetWidth);
     updateWidth();
 
     const observer = new ResizeObserver(updateWidth);
@@ -769,11 +773,11 @@ function PersonalBadge() {
   return <span className="personal-badge">個人</span>;
 }
 
-function renderTaskCellPriorityItem(item: TaskCellPriorityItem, schedule: Schedule, timeSeparator: string) {
+function renderTaskCellPriorityItem(item: TaskCellPriorityItem, schedule: Schedule, timeSeparator: string | null) {
   if (item.id === "time") {
     return (
       <strong key={item.id}>
-        {schedule.startTime}{timeSeparator}{schedule.endTime}
+        {schedule.startTime}{timeSeparator && `${timeSeparator}${schedule.endTime}`}
       </strong>
     );
   }
@@ -880,7 +884,7 @@ function useElementWidth(ref: RefObject<HTMLElement | null>) {
     const node = ref.current;
     if (!node) return;
 
-    const updateWidth = () => setWidth(node.getBoundingClientRect().width);
+    const updateWidth = () => setWidth(node.offsetWidth);
     updateWidth();
 
     const observer = new ResizeObserver(updateWidth);
@@ -899,7 +903,7 @@ function useElementHeight(ref: RefObject<HTMLElement | null>) {
     const node = ref.current;
     if (!node) return;
 
-    const updateHeight = () => setHeight(node.getBoundingClientRect().height);
+    const updateHeight = () => setHeight(node.offsetHeight);
     updateHeight();
 
     const observer = new ResizeObserver(updateHeight);

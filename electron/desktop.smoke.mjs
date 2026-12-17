@@ -24,12 +24,12 @@ async function launch() {
   page.setDefaultTimeout(20000);
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => { if (message.type() === "error") console.error("RENDERER:", message.text()); });
-  await page.getByRole("button", { name: "メンバー管理", exact: true }).waitFor();
+  await page.getByRole("button", { name: "アカウント", exact: true }).waitFor();
   return page;
 }
 
 async function createShift(page, name, members) {
-  await page.getByRole("button", { name: "新規作成", exact: true }).first().click();
+  await page.getByRole("button", { name: "予定を追加", exact: true }).first().click();
   await page.getByLabel("現場名", { exact: true }).fill(name);
   await page.locator(".member-field").getByRole("button", { name: "メンバーを追加", exact: true }).click();
   for (const member of members) await page.locator(".member-choice-list").getByRole("button", { name: member, exact: true }).click();
@@ -57,9 +57,10 @@ async function download(page, buttonName, fileName) {
 
 try {
   let page = await launch();
+  await page.getByRole("button", { name: "スキップ", exact: true }).click();
   assert.equal(await page.getByRole("button", { name: "ログイン", exact: true }).count(), 0);
   assert.equal(await page.locator(".month-task-chip").count(), 0);
-  await page.getByRole("button", { name: "メンバー管理", exact: true }).click();
+  await page.getByRole("button", { name: "アカウント", exact: true }).click();
   for (const name of ["佐藤", "鈴木"]) {
     await page.getByLabel("新しいメンバー名").fill(name);
     await page.locator(".local-member-add").getByRole("button", { name: "メンバーを追加", exact: true }).click();
@@ -77,18 +78,18 @@ try {
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('.sidebar-actions button:disabled'));
 
-  await page.getByRole("button", { name: "メンバー管理", exact: true }).click();
+  await page.getByRole("button", { name: "アカウント", exact: true }).click();
   await page.getByLabel("佐藤の名前", { exact: true }).fill("佐藤太郎");
   await page.getByRole("button", { name: "佐藤の名前を保存", exact: true }).click();
   await page.getByLabel("佐藤太郎の名前", { exact: true }).waitFor();
   await page.getByRole("button", { name: "メンバー管理を閉じる", exact: true }).last().click();
-  await page.getByRole("button", { name: "フィルター", exact: true }).click();
+  await page.getByRole("button", { name: "絞り込み", exact: true }).click();
   await page.locator(".filter-popover").getByLabel("佐藤太郎", { exact: true }).check();
-  await page.getByRole("button", { name: "フィルターを閉じる", exact: true }).click();
+  await page.getByRole("button", { name: "絞り込みを閉じる", exact: true }).click();
   assert.equal(await page.locator(".month-task-chip").count(), 1);
-  await page.getByRole("button", { name: "フィルター", exact: true }).click();
+  await page.getByRole("button", { name: "絞り込み", exact: true }).click();
   await page.locator(".filter-popover").getByLabel("佐藤太郎", { exact: true }).uncheck();
-  await page.getByRole("button", { name: "フィルターを閉じる", exact: true }).click();
+  await page.getByRole("button", { name: "絞り込みを閉じる", exact: true }).click();
   await page.screenshot({ path: join(artifacts, "month.png") });
 
   for (const view of ["週", "日", "月"]) {
@@ -96,8 +97,8 @@ try {
     await page.screenshot({ path: join(artifacts, `${view === "週" ? "week" : view === "日" ? "day" : "month"}.png`) });
   }
   await page.getByRole("button", { name: "設定", exact: true }).first().click();
-  await page.getByRole("button", { name: "画像出力を開く", exact: true }).click();
-  const pngDownload = await download(page, "PNGを保存", "calendar.png");
+  await page.getByRole("button", { name: "画像・Excelで保存", exact: true }).click();
+  const pngDownload = await download(page, "画像を保存", "calendar.png");
   const png = pngDownload.bytes;
   assert.equal(png.readUInt32BE(16), 1920);
   assert.equal(png.readUInt32BE(20), 1080);
@@ -116,8 +117,8 @@ try {
     return count;
   }, png.toString("base64"));
   assert.ok(nonWhite > 1000, "export must contain visible calendar content");
-  await page.getByLabel("出力対象", { exact: true }).selectOption("members");
-  const zipDownload = await download(page, "ZIPを保存", "members.zip");
+  await page.getByLabel("保存する範囲", { exact: true }).selectOption("members");
+  const zipDownload = await download(page, "まとめて保存", "members.zip");
   const zip = await JSZip.loadAsync(zipDownload.bytes);
   const names = Object.keys(zip.files);
   assert.equal(names.length, 2);
@@ -133,7 +134,7 @@ try {
     const image = document.querySelector('.memo-image-preview-button img');
     return image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0;
   });
-  await page.getByRole("button", { name: "メンバー管理", exact: true }).click();
+  await page.getByRole("button", { name: "アカウント", exact: true }).click();
   for (let index = 0; index < 20; index++) {
     const name = `TestMember${index}`;
     await page.getByLabel("新しいメンバー名").fill(name);

@@ -12,6 +12,7 @@
     "desktop:start": "npm run desktop:build && electron .",
     "desktop:dist:win": "npm run desktop:build && electron-builder --win --x64 --publish never",
     "test:updates": "tsc -p tsconfig.electron.json && node --test electron/updates.test.mjs",
+    "test:installer": "node --test electron/installer.test.mjs",
     "test:updates-ui": "npm run desktop:build && node electron/updates.smoke.mjs",
     "test:desktop": "tsc -p tsconfig.electron.json && node --test electron/localCalendar.test.mjs",
     "test:desktop-ui": "npm run desktop:build && node electron/desktop.smoke.mjs",
@@ -62,6 +63,7 @@
       "artifactName": "${productName}-${version}-setup.${ext}"
     },
     "nsis": {
+      "include": "electron/installer/backup.nsh",
       "deleteAppDataOnUninstall": false,
       "oneClick": false,
       "perMachine": false,
@@ -69,6 +71,8 @@
     }
   },
   "dependencies": {
+    "@digital-go-jp/design-tokens": "2.1.0",
+    "@fontsource-variable/noto-sans-jp": "5.3.2",
     "electron-updater": "^6.8.9",
     "exceljs": "^4.4.0",
     "html-to-image": "^1.11.13",

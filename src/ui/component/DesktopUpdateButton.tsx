@@ -26,7 +26,7 @@ export function DesktopUpdateButton({ blocked, onBlocked }: { blocked: boolean; 
   const label = status.phase === "downloading" ? `更新 ${status.percent ?? 0}%`
     : status.phase === "installing" ? "更新中"
     : ready ? "アプリを再起動して更新"
-    : status.phase === "error" ? "更新を再試行" : "更新";
+    : status.phase === "error" ? "もう一度更新" : "更新";
 
   async function update() {
     const updates = window.calendarDesktop?.updates;
@@ -46,7 +46,7 @@ export function DesktopUpdateButton({ blocked, onBlocked }: { blocked: boolean; 
   return <button type="button" className="desktop-update-button" disabled={working || requestPending}
     aria-label={label} title={message || status.message || (ready
       ? blocked ? "編集中の内容を保存またはキャンセルしてから、アプリを再起動して更新してください" : `クリックするとアプリを再起動してv${status.version}へ更新します`
-      : `v${status.version}の更新をダウンロードします。完了しても自動では再起動しません`)}
+      : `v${status.version}の更新をダウンロードします。この後「アプリを再起動して更新」を押すまで、作業を続けられます`)}
     onClick={() => void update()}>
     {working ? <LoaderCircle size={14} className="desktop-update-spinner" /> : status.phase === "downloaded" ? <RefreshCw size={14} /> : <Download size={14} />}
     <span aria-live="polite">{label}</span>

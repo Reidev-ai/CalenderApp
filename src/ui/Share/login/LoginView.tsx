@@ -1,4 +1,6 @@
+import { connectionMessage, requestMessage } from "../../../utils/requestMessage";
 import { useState } from "react";
+import { CalendarBrand } from "../../component/CalendarBrand";
 import { LogIn, UserPlus } from "lucide-react";
 import type { AuthSession } from "../../../types";
 
@@ -36,7 +38,7 @@ export function LoginView({ onAuthenticated }: { onAuthenticated: (session: Auth
       });
 
       if (registerResult.user?.pending) {
-        setMessage("参加申請を送信しました。Adminの承認後にログインできます。");
+        setMessage("参加申請を送信しました。管理者が承認するとログインできます。");
         setMode("login");
         return;
       }
@@ -52,44 +54,48 @@ export function LoginView({ onAuthenticated }: { onAuthenticated: (session: Auth
 
   return (
     <main className="login-screen">
-      <section className="login-panel">
+      <form className="login-panel" onSubmit={(event) => {
+        event.preventDefault();
+        if (!loading) void submitAuth();
+      }}>
+        <CalendarBrand />
         <div className="login-header">
           <h1>{mode === "login" ? "ログイン" : "登録"}</h1>
           <div className="segmented-control" aria-label="ログインと登録の切替">
-            <button className={mode === "login" ? "active" : ""} onClick={() => setMode("login")}>ログイン</button>
-            <button className={mode === "register" ? "active" : ""} onClick={() => setMode("register")}>登録</button>
+            <button type="button" className={mode === "login" ? "active" : ""} aria-pressed={mode === "login"} onClick={() => setMode("login")}>ログイン</button>
+            <button type="button" className={mode === "register" ? "active" : ""} aria-pressed={mode === "register"} onClick={() => setMode("register")}>登録</button>
           </div>
         </div>
         <label className="field">
           <span>メールアドレス</span>
-          <input value={email} autoComplete="email" onChange={(event) => setEmail(event.target.value)} />
+          <input type="email" required value={email} autoComplete="email" onChange={(event) => setEmail(event.target.value)} />
         </label>
         <label className="field">
           <span>パスワード</span>
-          <input value={password} type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} onChange={(event) => setPassword(event.target.value)} />
+          <input required value={password} type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} onChange={(event) => setPassword(event.target.value)} />
         </label>
         {mode === "register" && (
           <>
             <label className="field">
               <span>名前</span>
-              <input value={name} autoComplete="name" onChange={(event) => setName(event.target.value)} />
+              <input required value={name} autoComplete="name" onChange={(event) => setName(event.target.value)} />
             </label>
             <label className="field">
-              <span>グループ名</span>
-              <input value={groupName} placeholder="新規グループを作る場合" onChange={(event) => setGroupName(event.target.value)} />
+              <span>新しいグループの名前</span>
+              <input value={groupName} placeholder="新しく作る場合だけ入力" onChange={(event) => setGroupName(event.target.value)} />
             </label>
             <label className="field">
-              <span>グループID</span>
-              <input value={groupId} placeholder="既存グループへ参加申請する場合" onChange={(event) => setGroupId(event.target.value)} />
+              <span>参加コード（グループに入る場合）</span>
+              <input value={groupId} placeholder="管理者から聞いたコードを入力" onChange={(event) => setGroupId(event.target.value)} />
             </label>
           </>
         )}
-        {message && <p className="login-message">{message}</p>}
-        <button className="primary-button full-width-button" disabled={loading} onClick={submitAuth}>
+        {message && <p className="login-message" role="status">{message}</p>}
+        <button type="submit" className="primary-button full-width-button" disabled={loading}>
           {mode === "login" ? <LogIn size={16} /> : <UserPlus size={16} />}
           {loading ? "送信中" : mode === "login" ? "ログイン" : "登録"}
         </button>
-      </section>
+      </form>
     </main>
   );
 }
@@ -104,13 +110,13 @@ async function postJson<T>(path: string, body: Record<string, unknown>): Promise
       body: JSON.stringify(body),
     });
   } catch {
-    throw new Error(`APIに接続できません: ${apiBaseUrl}`);
+    throw new Error(connectionMessage);
   }
 
-  const payload = await response.json();
+  const payload = await response.json().catch(() => { throw new Error(requestMessage(null)); });
 
   if (!response.ok) {
-    throw new Error(payload.error ?? "API error");
+    throw new Error(requestMessage(payload?.error));
   }
 
   return payload as T;

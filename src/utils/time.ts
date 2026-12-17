@@ -43,9 +43,12 @@ export function getWeekDays(anchorDate: Date): Date[] {
 
 export function getMonthGridDays(anchorDate: Date): Date[] {
   const firstDay = new Date(anchorDate.getFullYear(), anchorDate.getMonth(), 1);
-  firstDay.setDate(firstDay.getDate() - firstDay.getDay());
+  const leadingDays = firstDay.getDay();
+  const monthLength = new Date(anchorDate.getFullYear(), anchorDate.getMonth() + 1, 0).getDate();
+  const gridLength = Math.ceil((leadingDays + monthLength) / 7) * 7;
+  firstDay.setDate(1 - leadingDays);
 
-  return Array.from({ length: 42 }, (_, index) => {
+  return Array.from({ length: gridLength }, (_, index) => {
     const date = new Date(firstDay);
     date.setDate(firstDay.getDate() + index);
     return date;

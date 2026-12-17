@@ -57,12 +57,12 @@ export function ScheduleDetail({
 
 export function MemoImagePreviewOverlay({ image, onClose }: { image: MemoImage; onClose: () => void }) {
   return (
-    <div className="memo-image-preview-overlay" role="dialog" aria-modal="true" aria-label={`${image.name}のプレビュー`}>
-      <button className="memo-image-preview-backdrop" type="button" aria-label="プレビューを閉じる" onClick={onClose} />
+    <div className="memo-image-preview-overlay" role="dialog" aria-modal="true" aria-label={`${image.name}の拡大表示`}>
+      <button className="memo-image-preview-backdrop" type="button" aria-label="拡大した画像を閉じる" onClick={onClose} />
       <div className="memo-image-preview-panel">
         <div className="memo-image-preview-head">
           <span>{image.name}</span>
-          <button type="button" aria-label="プレビューを閉じる" onClick={onClose}>
+          <button type="button" aria-label="拡大した画像を閉じる" onClick={onClose}>
             <X size={18} />
           </button>
         </div>

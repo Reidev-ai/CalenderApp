@@ -24,8 +24,8 @@ async function request(method, path, body) {
     return result.data;
   }, { method, path, body });
 }
-async function openComparison() { await page.getByRole("button", { name: "状態と差分を開く", exact: true }).click(); }
-async function closeComparison() { await page.getByRole("button", { name: "差分パネルを閉じる", exact: true }).click(); }
+async function openComparison() { await page.getByRole("button", { name: "予定の変更点を開く", exact: true }).click(); }
+async function closeComparison() { await page.getByRole("button", { name: "変更点の画面を閉じる", exact: true }).click(); }
 async function ready() { await page.waitForFunction(() => document.querySelector('.export-preview[aria-busy="false"]') && !document.querySelector(".capture-panel-actions .primary-button").disabled); }
 async function download(buttonName, fileName) {
   await ready();
@@ -52,13 +52,14 @@ function sites(workbook) {
 try {
   app = await _electron.launch({ executablePath: require("electron"), args: [root], env });
   page = await app.firstWindow();
+  await page.getByRole("button", { name: "スキップ", exact: true }).click();
   page.setDefaultTimeout(30000);
   page.on("pageerror", error => errors.push(error.message));
   page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
   await page.setViewportSize({ width: 1280, height: 840 });
-  await page.getByRole("button", { name: "状態と差分を開く", exact: true }).waitFor();
+  await page.getByRole("button", { name: "予定の変更点を開く", exact: true }).waitFor();
   assert.match(page.url(), /\/dist\/index\.html$/);
-  assert.equal(await page.title(), "Calender UI");
+  assert.equal(await page.title(), "作業カレンダー（DADS版）");
   const now = new Date();
   const prefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   const date = day => `${prefix}-${String(day).padStart(2, "0")}`;
@@ -72,8 +73,10 @@ try {
   const unchanged = await create("変更しない予定", 13, "10:00");
   await page.reload();
   await openComparison();
-  await page.getByLabel("新しい保存状態の名前", { exact: true }).fill("初回配布");
-  await page.getByRole("button", { name: "状態を保存", exact: true }).click();
+  assert.equal(await page.locator(".compare-help").evaluate(el => el.open), true);
+  await page.screenshot({path:join(artifacts,"how-to.png")});
+  await page.getByLabel("新しい記録の名前", { exact: true }).fill("初回配布");
+  await page.getByRole("button", { name: "今の予定を記録", exact: true }).click();
   await page.getByText("保存時点からの変更はありません。", { exact: true }).waitFor();
   const { baseline } = await request("GET", "/api/baseline");
   assert.equal(baseline.schedules.length, 5);
@@ -88,40 +91,49 @@ try {
   await openComparison();
   await page.getByRole("option", { name: "すべて（5）", exact: true }).waitFor({ state: "attached" });
   assert.equal(await page.locator(".comparison-change").count(), 5);
+  await page.getByRole("tab", {name:"グラフ"}).click();
+  assert.equal(await page.locator("button.history-row[aria-pressed=true]").count(), 1);
+  assert.equal(await page.locator(".history-row.current").count(), 1);
+  await page.screenshot({path:join(artifacts,"graph.png")});
+  await page.getByRole("tab", {name:"一覧",exact:true}).click();
   assert.equal(await page.locator(".comparison-before").getByText("変更前の内容", { exact: true }).count(), 1);
   assert.equal(await page.locator(".comparison-after").getByText("変更後の内容", { exact: true }).count(), 1);
-  await page.getByLabel("差分の種類", { exact: true }).selectOption("modified");
+  await page.getByLabel("変更点の種類", { exact: true }).selectOption("modified");
   assert.equal(await page.locator(".comparison-change").count(), 3);
-  await page.getByLabel("差分の種類", { exact: true }).selectOption("all");
-  await page.getByLabel("新しい保存状態の名前", { exact: true }).fill("修正版");
-  await page.getByRole("button", { name: "状態を保存", exact: true }).click();
+  await page.getByLabel("変更点の種類", { exact: true }).selectOption("all");
+  await page.getByLabel("新しい記録の名前", { exact: true }).fill("修正版");
+  await page.getByRole("button", { name: "今の予定を記録", exact: true }).click();
   await page.getByText("保存時点からの変更はありません。", { exact: true }).waitFor();
   const second = await request("GET", "/api/baselines");
   assert.equal(second.baselines.length, 2);
   assert.notEqual(second.activeBaselineId, baseline.id);
-  await page.getByLabel("比較する保存状態", { exact: true }).selectOption(baseline.id);
+  await page.getByRole("tab", {name:"グラフ"}).click();
+  await page.locator("button.history-row").filter({hasText:"初回配布"}).click();
+  await page.waitForFunction(() => document.querySelectorAll(".comparison-change").length === 5);
+  await page.screenshot({path:join(artifacts,"history.png")});
+  await page.getByRole("tab", {name:"一覧",exact:true}).click();
   await page.getByRole("option", { name: "すべて（5）", exact: true }).waitFor({ state: "attached" });
-  await page.getByRole("button", { name: "保存状態の名前を変更", exact: true }).click();
-  await page.getByLabel("保存状態の名前", { exact: true }).fill("初回配布（確定）");
-  await page.getByRole("button", { name: "保存状態の名前を保存", exact: true }).click();
-  await page.getByLabel("保存状態の名前", { exact: true }).waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "記録の名前を変更", exact: true }).click();
+  await page.getByLabel("記録の名前", { exact: true }).fill("初回配布（確定）");
+  await page.getByRole("button", { name: "記録の名前を保存", exact: true }).click();
+  await page.getByLabel("記録の名前", { exact: true }).waitFor({ state: "detached" });
   assert.ok(await page.locator(".comparison-panel").evaluate(panel => panel.contains(document.activeElement)));
   await page.screenshot({ path: join(artifacts, "difference-list.png") });
-  await page.getByLabel("差分を色で表示", { exact: true }).uncheck();
+  await page.getByLabel("変更点を色で表示", { exact: true }).uncheck();
   await closeComparison();
   assert.equal(await page.locator(".calendar-panel [data-comparison]").count(), 0);
   await page.reload();
   await openComparison();
-  assert.equal(await page.getByLabel("比較する保存状態", { exact: true }).inputValue(), baseline.id);
-  assert.equal(await page.getByLabel("差分を色で表示", { exact: true }).isChecked(), false);
-  await page.getByLabel("差分を色で表示", { exact: true }).check();
+  assert.equal(await page.getByLabel("比較する記録", { exact: true }).inputValue(), baseline.id);
+  assert.equal(await page.getByLabel("変更点を色で表示", { exact: true }).isChecked(), false);
+  await page.getByLabel("変更点を色で表示", { exact: true }).check();
   await closeComparison();
   for (const kind of ["added", "modified", "deleted"]) assert.ok(await page.locator(`.calendar-panel [data-comparison="${kind}"]`).count() > 0);
   await page.screenshot({ path: join(artifacts, "calendar-month.png") });
   await page.locator(`.month-task-chip[data-schedule-id="${unchanged.id}"]`).click();
   await page.getByLabel("現場名", { exact: true }).fill("未保存の編集");
   await openComparison();
-  assert.ok(await page.getByRole("button", { name: "状態を保存", exact: true }).isDisabled());
+  assert.ok(await page.getByRole("button", { name: "今の予定を記録", exact: true }).isDisabled());
   assert.equal((await request("GET", "/api/baseline")).baseline.id, baseline.id);
   await closeComparison();
   assert.equal(await page.getByLabel("現場名", { exact: true }).inputValue(), "未保存の編集");
@@ -141,8 +153,8 @@ try {
   await page.locator(".segmented-control").getByRole("button", { name: "月", exact: true }).click();
 
   await page.getByRole("button", { name: "設定", exact: true }).first().click();
-  await page.getByRole("button", { name: "画像出力を開く", exact: true }).click();
-  await page.getByLabel("出力形式", { exact: true }).selectOption("xlsx");
+  await page.getByRole("button", { name: "画像・Excelで保存", exact: true }).click();
+  await page.getByLabel("保存形式", { exact: true }).selectOption("xlsx");
   const workbook = await readWorkbook(await download("Excelを保存", "comparison.xlsx"));
   assert.equal(workbook.worksheets.length, 3);
   const entries = sites(workbook);
@@ -165,20 +177,20 @@ try {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
   await page.setViewportSize({ width: 1280, height: 840 });
-  await page.getByLabel("出力対象", { exact: true }).selectOption("members");
+  await page.getByLabel("保存する範囲", { exact: true }).selectOption("members");
   await page.locator(".capture-member-list").getByLabel(b.name, { exact: true }).uncheck();
   const memberWorkbook = await readWorkbook(await download("Excelを保存", "member-comparison.xlsx"));
   const removedAssignment = sites(memberWorkbook).find(entry => entry.value === "【変更前】割り当て予定");
   assert.ok(removedAssignment);
   assert.equal(removedAssignment.sheet.getCell(removedAssignment.row.number + 2, 7).text, a.name);
-  await page.getByLabel("出力対象", { exact: true }).selectOption("current");
-  await page.getByLabel("差分を色分けして出力", { exact: true }).uncheck();
+  await page.getByLabel("保存する範囲", { exact: true }).selectOption("current");
+  await page.getByLabel("変更点を色分けして保存", { exact: true }).uncheck();
   const plain = await readWorkbook(await download("Excelを保存", "without-comparison.xlsx"));
   assert.equal(sites(plain).length, 5);
   assert.ok(!sites(plain).some(entry => /【(?:追加|変更|削除)/.test(entry.value)));
-  await page.getByLabel("差分を色分けして出力", { exact: true }).check();
-  await page.getByLabel("出力形式", { exact: true }).selectOption("png"); await ready();
-  const preview = page.getByAltText("カレンダー出力プレビュー");
+  await page.getByLabel("変更点を色分けして保存", { exact: true }).check();
+  await page.getByLabel("保存形式", { exact: true }).selectOption("png"); await ready();
+  const preview = page.getByAltText("保存するカレンダーの見本");
   const info = await preview.evaluate(async image => {
     await image.decode();
     const canvas = document.createElement("canvas"); canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
@@ -189,41 +201,41 @@ try {
     return { counts, width: image.naturalWidth, height: image.naturalHeight, src: image.src };
   });
   assert.equal(info.width, 1920); assert.equal(info.height, 1080); assert.ok(info.counts.every(count => count > 100));
-  const imagePath = await download("PNGを保存", "comparison.png");
+  const imagePath = await download("画像を保存", "comparison.png");
   assert.deepEqual(await readFile(imagePath), Buffer.from(info.src.split(",")[1], "base64"));
   await page.screenshot({ path: join(artifacts, "image-preview.png") });
-  await page.getByLabel("出力対象", { exact: true }).selectOption("members");
+  await page.getByLabel("保存する範囲", { exact: true }).selectOption("members");
   await page.getByRole("button", { name: "全員", exact: true }).click(); await ready();
-  const zip = await JSZip.loadAsync(await readFile(await download("ZIPを保存", "comparison-members.zip")));
+  const zip = await JSZip.loadAsync(await readFile(await download("まとめて保存", "comparison-members.zip")));
   assert.equal(Object.keys(zip.files).length, 2);
   await page.getByRole("button", { name: "閉じる", exact: true }).click();
   await page.locator(".setting-drawer.open .drawer-header .icon-button").click();
   await openComparison();
   for (const size of [{ width: 1280, height: 840 }, { width: 980, height: 680 }, { width: 390, height: 720 }]) {
     await page.setViewportSize(size);
-    const bounds = await page.getByRole("button", { name: "状態を保存", exact: true }).boundingBox();
+    const bounds = await page.getByRole("button", { name: "今の予定を記録", exact: true }).boundingBox();
     assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= size.width && bounds.y + bounds.height <= size.height);
     assert.ok(await page.locator(".comparison-change-list").evaluate(list => list.clientHeight > 100));
     await page.screenshot({ path: join(artifacts, `differences-${size.width}.png`) });
   }
   await closeComparison();
-  const mobileButton = await page.getByRole("button", { name: "状態と差分を開く", exact: true }).boundingBox();
+  const mobileButton = await page.getByRole("button", { name: "予定の変更点を開く", exact: true }).boundingBox();
   assert.ok(mobileButton.x >= 0 && mobileButton.x + mobileButton.width <= 390);
   await page.screenshot({ path: join(artifacts, "calendar-mobile.png") });
   assert.ok(await page.locator('.overlap-item[data-comparison="deleted"]').count() > 0);
   await page.setViewportSize({ width: 1280, height: 840 });
   await openComparison();
-  await page.getByRole("button", { name: "選択した保存状態を削除", exact: true }).click();
+  await page.getByRole("button", { name: "選択した記録を削除", exact: true }).click();
   await page.getByRole("button", { name: "キャンセル", exact: true }).click();
   assert.equal((await request("GET", "/api/baselines")).baselines.length, 2);
-  await page.getByRole("button", { name: "選択した保存状態を削除", exact: true }).click();
-  await page.getByRole("button", { name: "この保存状態を削除", exact: true }).click();
+  await page.getByRole("button", { name: "選択した記録を削除", exact: true }).click();
+  await page.getByRole("button", { name: "この記録を削除", exact: true }).click();
   await page.getByText("保存時点からの変更はありません。", { exact: true }).waitFor();
   assert.equal((await request("GET", "/api/baseline")).baseline.id, second.activeBaselineId);
   assert.equal((await request("GET", "/api/schedules")).schedules.length, 5);
-  await page.getByRole("button", { name: "選択した保存状態を削除", exact: true }).click();
-  await page.getByRole("button", { name: "この保存状態を削除", exact: true }).click();
-  await page.getByText("まだ状態を保存していません。", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "選択した記録を削除", exact: true }).click();
+  await page.getByRole("button", { name: "この記録を削除", exact: true }).click();
+  await page.getByText("今の予定を記録すると、後から変更点を確認できます。", { exact: true }).waitFor();
   assert.ok(await page.locator(".comparison-panel").evaluate(panel => panel.contains(document.activeElement)));
   assert.equal((await request("GET", "/api/baselines")).baselines.length, 0);
   assert.equal((await request("GET", "/api/schedules")).schedules.length, 5);

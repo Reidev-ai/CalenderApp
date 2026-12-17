@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LocalCalendar } from "../dist-electron/electron/localCalendar.js";
@@ -11,14 +11,16 @@ const memberPath = "/api/groups/local-workspace/members";
 const shift = { siteName: "現場A", date: "2026-10-09", endDate: "2026-10-10", startTime: "23:00", endTime: "02:00", members: [], memberIds: [] };
 
 async function fixture(t) {
-  const directory = await mkdtemp(join(tmpdir(), "calender-local-test-"));
+  const root = await mkdtemp(join(tmpdir(), "calender-local-test-"));
+  const directory = join(root, "Calender");
   let store = await LocalCalendar.open(directory, wasm);
-  t.after(async () => { await store.close(); await rm(directory, { recursive: true, force: true }); });
+  t.after(async () => { await store.close(); await rm(root, { recursive: true, force: true }); });
   return {
     directory,
+    backupRoot: join(root, "Calender-backups"),
     request: (method, path, body) => store.request({ method, path, body }),
     restart: async () => { await store.close(); store = await LocalCalendar.open(directory, wasm); },
-    backup: () => store.backupBeforeUpdate(),
+    backup: (destination) => store.backupBeforeUpdate(destination),
   };
 }
 
@@ -225,8 +227,61 @@ test("corrupt database is not replaced with an empty database", async () => {
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("pre-update backup waits for pending saves and retains their data", async (t) => {
+test("pre-update backup waits for saves, includes images and snapshots, and can be restored", async (t) => {
   const f = await fixture(t);
-  await Promise.all([f.request("POST", memberPath, { name: "更新前" }), f.backup()]);
-  assert.deepEqual(await readFile(join(f.directory, "calendar.sqlite")), await readFile(join(f.directory, "calendar.before-update.sqlite")));
+  const dataUrl = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7N0AAAAASUVORK5CYII=";
+  const { image } = await f.request("POST", "/api/memo-images", { name: "保存画像", dataUrl });
+  await f.request("POST", "/api/schedules", { ...shift, memoImages: [image] });
+  const { baseline } = await f.request("POST", "/api/baselines", { name: "保護する状態" });
+  const [, backup] = await Promise.all([f.request("POST", memberPath, { name: "更新前" }), f.backup()]);
+  assert.deepEqual(await readFile(join(f.directory, "calendar.sqlite")), await readFile(join(backup, "data/calendar.sqlite")));
+  assert.deepEqual(await readFile(join(f.directory, "images", image.id)), await readFile(join(backup, "data/images", image.id)));
+  const manifest = JSON.parse(await readFile(join(backup, "backup-manifest.json"), "utf8"));
+  assert.equal(manifest.scope, "calendar-data");
+  assert.equal(manifest.files.length, 2);
+  for (const file of manifest.files) assert.match(file.sha256, /^[a-f0-9]{64}$/);
+  const restored = await LocalCalendar.open(join(backup, "data"), wasm);
+  try {
+    assert.equal((await restored.request({ method: "GET", path: memberPath })).users[0].name, "更新前");
+    assert.equal((await restored.request({ method: "GET", path: "/api/baseline" })).baseline.id, baseline.id);
+    assert.equal((await restored.request({ method: "GET", path: image.url })).dataUrl, dataUrl);
+  } finally { await restored.close(); }
+});
+
+test("each update retains an independent backup and a failed copy leaves original data intact", async (t) => {
+  const f = await fixture(t);
+  const first = await f.backup();
+  const original = await readFile(join(first, "data/calendar.sqlite"));
+  await f.request("POST", memberPath, { name: "二回目" });
+  const second = await f.backup();
+  assert.notEqual(first, second);
+  assert.deepEqual(await readFile(join(first, "data/calendar.sqlite")), original);
+  assert.notDeepEqual(await readFile(join(second, "data/calendar.sqlite")), original);
+  await assert.rejects(f.backup(join(f.directory, "inside")), /外側/);
+  if (process.platform !== "win32") {
+    await symlink(join(f.directory, "calendar.sqlite"), join(f.directory, "images/unsafe-link"));
+    await assert.rejects(f.backup(), /リンク/);
+    await rm(join(f.directory, "images/unsafe-link"));
+  }
+  assert.equal((await readdir(f.backupRoot)).length, 2);
+  assert.equal((await f.request("GET", memberPath)).users[0].name, "二回目");
+  await rm(f.backupRoot, { recursive: true });
+  await writeFile(f.backupRoot, "blocked backup directory");
+  await assert.rejects(f.backup());
+  await f.restart();
+  assert.equal((await f.request("GET", memberPath)).users[0].name, "二回目");
+});
+
+test("member contacts survive restart and rename, can be cleared and reject multiple addresses", async t => {
+  const f = await fixture(t);
+  const { user } = await f.request("POST", memberPath, { name: "山本" });
+  const path = memberPath + "/" + user.id;
+  const contact = { email: "qa@example.com", lineName: "山本さん", officialId: "@example" };
+  await f.request("PATCH", path, { contact });
+  await f.request("PATCH", path, { name: "山本さん" });
+  await f.restart();
+  assert.deepEqual((await f.request("GET", memberPath)).users[0].contact, contact);
+  await assert.rejects(f.request("PATCH", path, { contact: {...contact, email: "a@b.co,c@d.co"} }));
+  await f.request("PATCH", path, { contact: { email:"", lineName:"", officialId:"" } });
+  assert.equal((await f.request("GET", memberPath)).users[0].contact, undefined);
 });
