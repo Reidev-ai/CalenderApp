@@ -7,9 +7,12 @@
 
 ## Windowsで使う
 
-[Windows x64のZIP版をダウンロード](https://github.com/Reidev-ai/CalenderApp/releases/download/v0.1.7/Calender-0.1.7-windows-x64.zip)し、新しいフォルダへ「すべて展開」して `Calender.exe` を起動できます。
-ZIP内から直接起動したり、EXEだけを取り出したりせず、すべてのファイルを展開してください。
-[セットアップ版](https://github.com/Reidev-ai/CalenderApp/releases/download/v0.1.7/Calender-0.1.7-setup.exe)も用意しています。
+- [Windows x64 セットアップ版をダウンロード（v0.1.7）](https://github.com/Reidev-ai/CalenderApp/releases/download/v0.1.7/Calender-0.1.7-setup.exe)
+- [Windows x64 ZIP版をダウンロード（v0.1.7）](https://github.com/Reidev-ai/CalenderApp/releases/download/v0.1.7/Calender-0.1.7-windows-x64.zip)
+- [旧版 v0.1.5 のダウンロードページ](https://github.com/Reidev-ai/CalenderApp/releases/tag/v0.1.5)
+
+ZIP版は新しいフォルダーに「すべて展開」してから、展開先の `Calender.exe` を起動してください。
+
 0.1.5のセットアップ版からは、編集内容を保存して「更新」→「アプリを再起動して更新」を押してください。ZIP版の場合はアプリを閉じ、新しいフォルダーに展開してください。
 
 現在の版は `0.1.7` です。ダウンロード後の自動再起動を廃止し、利用者が「アプリを再起動して更新」を押した時だけ実行するようにしました。
